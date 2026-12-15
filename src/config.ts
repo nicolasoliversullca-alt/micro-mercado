@@ -5,5 +5,5 @@
 //  1) Project URL        -> pégala entre las comillas de SUPABASE_URL
 //  2) Publishable / anon -> pégala entre las comillas de SUPABASE_ANON_KEY
 // ============================================================
-export const SUPABASE_URL = 'PEGA_AQUI_LA_URL_DE_TU_PROYECTO';
-export const SUPABASE_ANON_KEY = 'PEGA_AQUI_TU_CLAVE_PUBLICA';
+export const SUPABASE_URL = 'https://bsuvovgdjiqschihsovg.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_zgo7eDtvkwkIBd6Mp8jt2Q_k6edpTIk';
