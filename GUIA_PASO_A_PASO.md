@@ -177,9 +177,3 @@ Tu base de datos ya instalada: vuelve a pegar el `setup.sql` completo en el SQL 
 - "Correo o contraseña incorrectos": usa el correo y la contraseña que pusiste en setup.sql.
 - Error rojo al ejecutar el SQL: copia el mensaje completo y envíamelo.
 - Las contraseñas deben tener exactamente 6 caracteres, con al menos una letra y un número.
-
-## CORREGIR Y REINICIAR EL INVENTARIO
-
-- **Aplicar un conteo al stock:** en **Inventario → Control de inventario físico**, guarda el conteo y luego, en *Controles guardados*, pulsa **Aplicar al stock**. El sistema suma a cada producto la diferencia contada (si vendiste algo después de contar, esa venta se respeta). Cada control se aplica una sola vez y queda como movimiento «Ajuste por conteo físico». Permiso: «Ajustar stock» (Administrador y Supervisor).
-- **Reiniciar inventario:** pestaña **Inventario → Reiniciar inventario**. Pone en 0 el stock de la sucursal donde estás trabajando. Pide un motivo, escribir REINICIAR y confirmar que hiciste una copia de seguridad. No borra productos, precios, ventas, compras ni reportes; cada producto queda con un movimiento «Reinicio de inventario». Permiso: «Reiniciar inventario» (solo Administrador).
-- Ambas opciones necesitan internet. Para activarlas en un sistema ya instalado, vuelve a pegar el `setup.sql` completo (es seguro repetirlo).
