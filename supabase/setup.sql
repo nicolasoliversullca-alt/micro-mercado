@@ -296,6 +296,9 @@ begin
     check (tipo in ('inicial','venta','compra','merma','anulacion','ajuste','traspaso_salida','traspaso_entrada'));
 end $$;
 create index if not exists ix_traspasos_fecha on public.traspasos (fecha_hora);
+-- Control físico: marca de «ya se aplicó al stock»
+alter table public.controles_fisicos add column if not exists aplicado_en timestamptz;
+alter table public.controles_fisicos add column if not exists aplicado_por uuid;
 -- Relleno para sistemas ya instalados: última compra de la sucursal; si no hay, el costo promedio.
 update public.stock_sucursal ss set ultimo_costo = coalesce(
     (select ci.monto_total / ci.cantidad from public.compra_items ci join public.compras c on c.id = ci.compra_id
@@ -353,6 +356,7 @@ language sql immutable as $$
   select array['Punto de venta','Punto de venta>Ventas','Punto de venta>Garantía',
     'Productos','Productos>Catálogo','Productos>Códigos de barras',
     'Inventario','Inventario>Existencias y mermas','Inventario>Control de inventario físico','Inventario>Traspasos',
+    'Inventario>Ajustar stock','Inventario>Reiniciar inventario',
     'Clientes','Compras','Proveedores','Caja','Caja>Registrar gastos','Caja>Anular gastos','Reportes',
     'Configuración','Configuración>Datos de la empresa','Configuración>Usuarios',
     'Configuración>Exportación de Productos','Configuración>Respaldo y sin internet',
@@ -879,6 +883,55 @@ begin
   return jsonb_build_object('id', v_id);
 end $$;
 
+-- ---------------------------------------------------------------------
+-- AJUSTES DE STOCK: aplicar un conteo físico y reiniciar el inventario.
+-- Nada se borra: cada cambio queda como movimiento «ajuste» (quién, cuándo y por qué).
+-- ---------------------------------------------------------------------
+create or replace function public.aplicar_control_fisico(p_control_id uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_c public.controles_fisicos; v_it record; v_ss public.stock_sucursal; v_suc uuid; v_d int; v_ns int; v_n int := 0; v_u int := 0;
+begin
+  if not (public.tiene_acceso('Inventario>Ajustar stock') and public.tiene_acceso('Inventario>Control de inventario físico')) then
+    raise exception 'No tienes permiso para ajustar el stock.'; end if;
+  select * into v_c from public.controles_fisicos where id = p_control_id for update;
+  if not found then raise exception 'No se encontró ese control.'; end if;
+  if v_c.aplicado_en is not null then raise exception 'Este control ya se aplicó al stock el %.', to_char(v_c.aplicado_en at time zone 'America/La_Paz', 'DD/MM/YYYY HH24:MI'); end if;
+  v_suc := public.sucursal_trabajo(v_c.sucursal_id);
+  for v_it in select producto_id, sum(conteo_fisico - stock_sistema)::int as d from public.control_fisico_items
+               where control_id = v_c.id and conteo_fisico is not null and producto_id is not null
+               group by producto_id order by producto_id loop
+    v_d := v_it.d; if v_d = 0 then continue; end if;
+    insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio) values (v_it.producto_id, v_suc, 0, 0) on conflict do nothing;
+    select * into v_ss from public.stock_sucursal where producto_id = v_it.producto_id and sucursal_id = v_suc for update;
+    -- se suma la diferencia del conteo (así no se pierden las ventas hechas después de contar)
+    v_ns := greatest(v_ss.stock + v_d, 0);
+    if v_ns = v_ss.stock then continue; end if;
+    update public.stock_sucursal set stock = v_ns where producto_id = v_it.producto_id and sucursal_id = v_suc;
+    insert into public.movimientos_inventario (producto_id, tipo, cantidad, stock_resultante, referencia, usuario_id, sucursal_id)
+      values (v_it.producto_id, 'ajuste', v_ns - v_ss.stock, v_ns,
+              'Ajuste por conteo físico del ' || to_char(v_c.fecha_hora at time zone 'America/La_Paz', 'DD/MM/YYYY'), auth.uid(), v_suc);
+    v_n := v_n + 1; v_u := v_u + abs(v_ns - v_ss.stock);
+  end loop;
+  update public.controles_fisicos set aplicado_en = now(), aplicado_por = auth.uid() where id = v_c.id;
+  return jsonb_build_object('productos', v_n, 'unidades', v_u);
+end $$;
+
+create or replace function public.reiniciar_inventario(p_motivo text, p_sucursal_id uuid default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_suc uuid; v_mot text := left(btrim(coalesce(p_motivo, '')), 200); v_ss record; v_n int := 0; v_u int := 0; v_val numeric := 0;
+begin
+  if not public.tiene_acceso('Inventario>Reiniciar inventario') then raise exception 'No tienes permiso para reiniciar el inventario.'; end if;
+  if length(v_mot) < 3 then raise exception 'Escribe el motivo del reinicio.'; end if;
+  v_suc := public.sucursal_trabajo(p_sucursal_id);
+  for v_ss in select * from public.stock_sucursal where sucursal_id = v_suc and stock <> 0 order by producto_id for update loop
+    update public.stock_sucursal set stock = 0 where producto_id = v_ss.producto_id and sucursal_id = v_suc;
+    insert into public.movimientos_inventario (producto_id, tipo, cantidad, stock_resultante, referencia, usuario_id, sucursal_id)
+      values (v_ss.producto_id, 'ajuste', -v_ss.stock, 0, 'Reinicio de inventario: ' || v_mot, auth.uid(), v_suc);
+    v_n := v_n + 1; v_u := v_u + v_ss.stock; v_val := v_val + v_ss.stock * v_ss.costo_promedio;
+  end loop;
+  return jsonb_build_object('productos', v_n, 'unidades', v_u, 'valor', round(v_val, 2));
+end $$;
+
 create or replace function public.guardar_producto(
   p_id uuid, p_codigo text, p_codigo_barras text, p_descripcion text, p_tamano text, p_precio numeric,
   p_stock_minimo int, p_imagen_url text, p_version int default null) returns uuid
@@ -1192,7 +1245,7 @@ end $$;
 insert into public.roles_plantilla (rol, descripcion, claves) values
  ('Administrador','Acceso total al sistema, a todas las sucursales y a su configuración.', public.claves_todas()),
  ('Supervisor','Supervisa ventas, inventario, compras y clientes de su sucursal; autoriza anulaciones y revisa los reportes.',
-   array['Punto de venta','Punto de venta>Ventas','Punto de venta>Garantía','Productos','Productos>Catálogo','Productos>Códigos de barras','Inventario','Inventario>Existencias y mermas','Inventario>Control de inventario físico','Inventario>Traspasos','Clientes','Compras','Proveedores','Caja','Caja>Registrar gastos','Caja>Anular gastos','Reportes','Configuración','Configuración>Anulación de recibos','Configuración>Manuales']),
+   array['Punto de venta','Punto de venta>Ventas','Punto de venta>Garantía','Productos','Productos>Catálogo','Productos>Códigos de barras','Inventario','Inventario>Existencias y mermas','Inventario>Control de inventario físico','Inventario>Traspasos','Inventario>Ajustar stock','Clientes','Compras','Proveedores','Caja','Caja>Registrar gastos','Caja>Anular gastos','Reportes','Configuración','Configuración>Anulación de recibos','Configuración>Manuales']),
  ('Contador','Revisa arqueos, gastos, compras, deudas de clientes y reportes; prepara el cierre mensual. No vende ni mueve stock.',
    array['Productos','Productos>Catálogo','Clientes','Compras','Proveedores','Caja','Caja>Registrar gastos','Caja>Anular gastos','Reportes']),
  ('Promotor','Cuida los productos: catálogo, etiquetas, compras a proveedores, existencias, mermas, conteos y traspasos.',
@@ -1217,6 +1270,14 @@ insert into public.perfil_accesos (perfil_id, clave)
   select p.id, k from public.perfiles p, unnest(array['Caja','Caja>Registrar gastos','Caja>Anular gastos']) k
    where p.rol in ('Administrador','Supervisor')
   on conflict do nothing;
+
+-- Permisos de ajuste de stock: administradores (ajustar y reiniciar) y supervisores (ajustar)
+insert into public.perfil_accesos (perfil_id, clave)
+  select p.id, k from public.perfiles p, unnest(array['Inventario','Inventario>Ajustar stock','Inventario>Reiniciar inventario']) k
+   where p.rol = 'Administrador' on conflict do nothing;
+insert into public.perfil_accesos (perfil_id, clave)
+  select p.id, k from public.perfiles p, unnest(array['Inventario','Inventario>Ajustar stock']) k
+   where p.rol = 'Supervisor' on conflict do nothing;
 
 -- Si ya tenías administradores de antes, reciben los permisos nuevos de sucursales
 insert into public.perfil_accesos (perfil_id, clave)
@@ -1299,7 +1360,8 @@ begin
            where n.nspname = 'public' and p.proname = any (array['proximo_recibo','registrar_venta','anular_recibo','modificar_anulacion',
              'guardar_compra','guardar_proveedor','registrar_gasto','anular_gasto','registrar_merma','registrar_abono','guardar_control_fisico','guardar_producto','importar_productos',
              'guardar_cliente','guardar_garantia','guardar_empresa','admin_crear_usuario','admin_actualizar_usuario','usuario_activo','tiene_acceso',
-             'mi_sucursal','ve_todas','sucursal_trabajo','guardar_sucursal','traspasar_mercaderia','restaurar_respaldo','registrar_sync'])
+             'mi_sucursal','ve_todas','sucursal_trabajo','guardar_sucursal','traspasar_mercaderia','restaurar_respaldo','registrar_sync',
+             'aplicar_control_fisico','reiniciar_inventario'])
   loop
     execute format('revoke all on function %s from public, anon', r.f);
     execute format('grant execute on function %s to authenticated', r.f);

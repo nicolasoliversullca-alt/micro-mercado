@@ -11,7 +11,7 @@ export const scope = { id: '' };
 /** Agrega a una consulta el filtro de la sucursal elegida. */
 export const sc = <T,>(q: T): T => (scope.id ? (q as any).eq('sucursal_id', scope.id) : q);
 /** Funciones de la base de datos que trabajan "en una sucursal". */
-const CON_SUCURSAL = new Set(['registrar_venta', 'guardar_compra', 'registrar_merma', 'guardar_control_fisico', 'importar_productos', 'guardar_cliente', 'guardar_garantia', 'traspasar_mercaderia', 'registrar_gasto']);
+const CON_SUCURSAL = new Set(['registrar_venta', 'guardar_compra', 'registrar_merma', 'guardar_control_fisico', 'importar_productos', 'guardar_cliente', 'guardar_garantia', 'traspasar_mercaderia', 'registrar_gasto', 'reiniciar_inventario']);
 const conSuc = (name: string, args: any) => (CON_SUCURSAL.has(name) && trabajo.id && !args?.p_sucursal_id ? { ...args, p_sucursal_id: trabajo.id } : args);
 
 /** Llama a una función de la base de datos. Lanza un Error con mensaje claro. */

@@ -2,7 +2,7 @@ export const MODS = ['Punto de venta', 'Productos', 'Inventario', 'Clientes', 'C
 export const SUBS: Record<string, string[]> = {
   'Punto de venta': ['Ventas', 'Garantía'],
   Productos: ['Catálogo', 'Códigos de barras'],
-  Inventario: ['Existencias y mermas', 'Control de inventario físico', 'Traspasos'],
+  Inventario: ['Existencias y mermas', 'Control de inventario físico', 'Traspasos', 'Ajustar stock', 'Reiniciar inventario'],
   Caja: ['Registrar gastos', 'Anular gastos'],
   Configuración: ['Datos de la empresa', 'Usuarios', 'Exportación de Productos', 'Respaldo y sin internet', 'Manuales', 'Anulación de recibos', 'Sucursales', 'Ver todas las sucursales'],
 };
@@ -18,7 +18,7 @@ export const normMods = (a: string[]): string[] => {
 };
 export const ROLES: { r: string; d: string; mods: string[] }[] = [
   { r: 'Administrador', d: 'Acceso total al sistema, a todas las sucursales y a su configuración.', mods: allKeys() },
-  { r: 'Supervisor', d: 'Supervisa ventas, inventario, compras y clientes de su sucursal; autoriza anulaciones y revisa los reportes.', mods: normMods(['Punto de venta', 'Punto de venta>Ventas', 'Punto de venta>Garantía', 'Productos', 'Productos>Catálogo', 'Productos>Códigos de barras', 'Inventario', 'Inventario>Existencias y mermas', 'Inventario>Control de inventario físico', 'Inventario>Traspasos', 'Clientes', 'Compras', 'Proveedores', 'Caja', 'Caja>Registrar gastos', 'Caja>Anular gastos', 'Reportes', 'Configuración', 'Configuración>Anulación de recibos', 'Configuración>Manuales']) },
+  { r: 'Supervisor', d: 'Supervisa ventas, inventario, compras y clientes de su sucursal; autoriza anulaciones y revisa los reportes.', mods: normMods(['Punto de venta', 'Punto de venta>Ventas', 'Punto de venta>Garantía', 'Productos', 'Productos>Catálogo', 'Productos>Códigos de barras', 'Inventario', 'Inventario>Existencias y mermas', 'Inventario>Control de inventario físico', 'Inventario>Traspasos', 'Inventario>Ajustar stock', 'Clientes', 'Compras', 'Proveedores', 'Caja', 'Caja>Registrar gastos', 'Caja>Anular gastos', 'Reportes', 'Configuración', 'Configuración>Anulación de recibos', 'Configuración>Manuales']) },
   { r: 'Contador', d: 'Revisa arqueos, gastos, compras, deudas de clientes y reportes; prepara el cierre mensual. No vende ni mueve stock.', mods: normMods(['Productos', 'Productos>Catálogo', 'Clientes', 'Compras', 'Proveedores', 'Caja', 'Caja>Registrar gastos', 'Caja>Anular gastos', 'Reportes']) },
   { r: 'Promotor', d: 'Cuida los productos: catálogo, etiquetas, compras a proveedores, existencias, mermas, conteos y traspasos.', mods: normMods(['Productos', 'Productos>Catálogo', 'Productos>Códigos de barras', 'Inventario', 'Inventario>Existencias y mermas', 'Inventario>Control de inventario físico', 'Inventario>Traspasos', 'Compras', 'Proveedores']) },
   { r: 'Vendedor de Caja', d: 'Atiende al cliente: vende, cobra, registra garantías y consulta clientes.', mods: normMods(['Punto de venta', 'Punto de venta>Ventas', 'Punto de venta>Garantía', 'Clientes']) },
