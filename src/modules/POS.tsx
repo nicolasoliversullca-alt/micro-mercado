@@ -43,11 +43,10 @@ function Ventas() {
 
   const add = (p: Prod): boolean => {
     const cur = cartRef.current; const ex = cur.find((i) => i.id === p.id); const nq = (ex?.q || 0) + 1;
-    if (nq > p.stock) { dlg.alert('Stock insuficiente', 'Solo quedan ' + p.stock + ' unidades de ' + p.descripcion + '.'); return false; }
     const next = ex ? cur.map((i) => (i.id === p.id ? { ...i, q: nq } : i)) : [...cur, { id: p.id, codigo: p.codigo, nombre: p.descripcion, precio: p.precio_venta, q: 1 }];
     cartRef.current = next; setCart(next); setSel(p); setLast(null); return true;
   };
-  const cambiarQ = (id: string, d: number) => { const p = productos.find((x) => x.id === id); setCart((c) => c.flatMap((i) => { if (i.id !== id) return [i]; const nq = i.q + d; if (nq <= 0) return []; if (p && nq > p.stock) return [i]; return [{ ...i, q: nq }]; })); };
+  const cambiarQ = (id: string, d: number) => { const p = productos.find((x) => x.id === id); setCart((c) => c.flatMap((i) => { if (i.id !== id) return [i]; const nq = i.q + d; if (nq <= 0) return []; return [{ ...i, q: nq }]; })); };
   const buscarEnter = () => { const p = fp(q); if (p) { add(p); setQ(''); } };
 
   const e = num(pe), qr = num(pq), c = num(pc), paid = e + qr + c;
@@ -119,7 +118,7 @@ function Ventas() {
           <div className="card">
             <div className="vhead"><b style={{ fontSize: 16 }}>Venta actual</b><span className="rcpt">Recibo N° {proximo || '…'}</span></div>
             <div id="cart">{cart.length ? cart.map((i) => (
-              <div className="item" key={i.id}><div>{i.nombre}<small>{m(i.precio)} × {i.q}</small></div>
+              <div className="item" key={i.id}><div>{i.nombre}<small>{m(i.precio)} × {i.q}{(() => { const p = productos.find((x) => x.id === i.id); return p && i.q > p.stock ? <span className="low"> · Sin stock suficiente en el sistema (hay {p.stock}): quedará en negativo</span> : null; })()}</small></div>
                 <div><button className="btn ghost" onClick={() => cambiarQ(i.id, -1)}>−</button> <button className="btn ghost" onClick={() => cambiarQ(i.id, 1)}>+</button></div></div>
             )) : <div className="empty">Escanea un código o agrega un producto para empezar la venta.</div>}</div>
             <div className="total"><span>Total a cobrar</span><span>{m(T)}</span></div>

@@ -28,7 +28,7 @@ function Main() {
   const vista = { 'Punto de venta': <PuntoDeVenta />, Productos: <Productos />, Inventario: <Inventario />, Clientes: <Clientes />, Compras: <Compras />, Proveedores: <Proveedores />, Caja: <Caja />, Reportes: <Reportes />, Configuración: <Config /> } as Record<string, JSX.Element>;
   return (
     <div className="app">
-      <Header mod={actual} onMenu={() => setMenu(true)} />
+      <Header mod={actual} onMenu={() => setMenu(true)} go={go} />
       <Drawer open={menu} mod={actual} go={go} onClose={() => setMenu(false)} />
       <main id="view"><BannerSucursal />{actual === 'Inicio' ? <Home go={go} /> : actual === 'Reportes' && !online ? <NecesitaInternet que="Reportes" /> : vista[actual]}</main>
     </div>

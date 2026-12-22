@@ -171,7 +171,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   const fp = useCallback((code: string) => { const c = String(code || '').trim(); if (!c) return undefined; return ref.current.p.find((p) => p.codigo === c) || ref.current.p.find((p) => p.codigo_barras && p.codigo_barras === c); }, []);
   const cli = useCallback((code: string) => ref.current.c.find((c) => c.codigo === String(code || '').trim()), []);
   const ajusteLocal = useCallback((items: { id: string; q: number }[], cr: { id: string; monto: number } | null) => {
-    const P = ref.current.p.map((p) => { const it = items.find((i) => i.id === p.id); return it ? { ...p, stock: Math.max(0, p.stock - it.q) } : p; });
+    const P = ref.current.p.map((p) => { const it = items.find((i) => i.id === p.id); return it ? { ...p, stock: p.stock - it.q } : p; });
     const C = ref.current.c.map((c) => (cr && c.id === cr.id ? { ...c, deuda: c.deuda + cr.monto, disponible: Math.max(0, c.disponible - cr.monto) } : c));
     setP(P); setC(C); kvSetS('catalog_' + (trabajo.id || sid), { P, C });
   }, [sid]);

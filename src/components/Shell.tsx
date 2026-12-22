@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useAuth, useDlg, gradient, tema as temaDe, useOnline } from '../lib/store';
+import { useAuth, useCatalog, useDlg, gradient, tema as temaDe, useOnline } from '../lib/store';
 import { ICONOS } from '../lib/icons';
 import { HC, HD, MODS } from '../lib/perms';
 import { brandHtml } from '../lib/print';
@@ -8,7 +8,7 @@ import { Html } from './ui';
 
 export const Icono = ({ nombre, cls = '' }: { nombre: string; cls?: string }) => (ICONOS[nombre] ? <img className={'ic ' + cls} src={ICONOS[nombre]} alt="" aria-hidden /> : <span>📦</span>);
 
-export function Header({ mod, onMenu }: { mod: string; onMenu: () => void }) {
+export function Header({ mod, onMenu, go }: { mod: string; onMenu: () => void; go: (m: string) => void }) {
   const { me, empresa, sucursal, sucursales, verTodas, setSucursal } = useAuth(); const online = useOnline();
   const dlg = useDlg();
   const cambiar = async (id: string) => { if (id === sucursal?.id) return; const n = sucursales.find((x) => x.id === id)?.nombre; if (await dlg.confirm('Cambiar de sucursal', 'Vas a trabajar en la sucursal ' + n + '. Las ventas, compras y reportes serán de esa sucursal.', 'Sí, cambiar')) setSucursal(id); };
@@ -20,6 +20,7 @@ export function Header({ mod, onMenu }: { mod: string; onMenu: () => void }) {
         <button id="menuBtn" aria-label="Abrir menú" onClick={onMenu}>☰</button>
         <div id="brand" style={{ flex: 1 }}><Html html={brandHtml(empresa)} /></div>
         <button id="themeBtn" aria-label="Cambiar tema" title="Tema" onClick={() => setTema(tema === 'dark' ? 'light' : tema === 'light' ? '' : 'dark')}>🌓</button>
+        <Notificaciones go={go} />
         <EstadoRed />
         <span className="role top" id="ses">Sesión: {me?.nombre}{me?.rol ? ' (' + me.rol + ')' : ''}</span>
         {sucursal && (verTodas && sucursales.filter((x) => x.activa).length > 1
@@ -60,5 +61,36 @@ export function Home({ go }: { go: (m: string) => void }) {
         <button key={t} style={{ background: HC[t] }} onClick={() => go(t)}><i><Icono nombre={t} /></i><span>{t}</span><small>{HD[t]}</small></button>
       ))}
     </div>
+  );
+}
+
+/** Campanita de notificaciones: por ahora, productos con stock en negativo en la sucursal de trabajo. */
+export function Notificaciones({ go }: { go: (m: string) => void }) {
+  const { hasMod } = useAuth(); const { productos } = useCatalog(); const [abierto, setAbierto] = useState(false);
+  const ve = hasMod('Inventario') || hasMod('Compras') || hasMod('Productos');
+  if (!ve) return null;
+  const neg = productos.filter((p) => p.stock < 0).sort((a, b) => a.stock - b.stock); const n = neg.length;
+  const ir = (m: string) => { setAbierto(false); if (hasMod(m)) go(m); };
+  return (
+    <span style={{ position: 'relative', display: 'inline-block' }}>
+      <button id="bell" className={'net ' + (n ? 'azul' : 'verde')} aria-expanded={abierto} aria-label={n ? n + ' notificaciones. Toca para verlas.' : 'Sin notificaciones'} title="Notificaciones" onClick={() => setAbierto(!abierto)}>
+        🔔{n ? ' ' + n : ''}
+      </button>
+      {abierto && (
+        <div className="card" role="dialog" aria-label="Notificaciones" style={{ position: 'absolute', right: 0, top: '110%', width: 'min(92vw, 420px)', zIndex: 61, maxHeight: '75vh', overflow: 'auto', textAlign: 'left' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ fontWeight: 800 }}>Notificaciones</span><button className="btn alt" style={{ padding: '4px 12px' }} onClick={() => setAbierto(false)}>Cerrar</button></div>
+          {!n ? <p className="role">No hay avisos. Todo el stock está en cero o más.</p> : (
+            <>
+              <p style={{ margin: '10px 0 6px' }}><b>Stock negativo ({n})</b></p>
+              <p className="role" style={{ marginTop: 0 }}>Se vendió más de lo que el sistema tenía registrado. Se corrige solo al registrar la compra o el traspaso de esa mercadería.</p>
+              <div>{neg.slice(0, 100).map((p) => (
+                <div key={p.id} className="item" style={{ padding: '6px 0' }}><div>{p.descripcion}<small>Código {p.codigo}</small></div><b className="low">{p.stock}</b></div>
+              ))}{n > 100 && <p className="role">… y {n - 100} más.</p>}</div>
+              {hasMod('Compras') && <button className="btn" style={{ marginTop: 10 }} onClick={() => ir('Compras')}>Registrar compra</button>}
+            </>
+          )}
+        </div>
+      )}
+    </span>
   );
 }

@@ -57,7 +57,7 @@ Aplicación web instalable (PWA) con Service Worker (guarda la app para abrirla 
 - El envío automático funciona con la app abierta (al abrirla, al volver a ella, al volver el internet y cada 30 segundos). **No usa «Background Sync»** porque no existe en todos los navegadores: si cierras la app con operaciones pendientes, se envían la próxima vez que la abras.
 - En iPhone/Safari el navegador puede borrar los datos del sitio si no se usa por días; instalar la app en la pantalla principal lo evita. Conviene sincronizar cada día.
 - Ventas a crédito sin internet usan el saldo que el equipo tenía guardado; si dos equipos venden a crédito al mismo cliente, el servidor puede **rechazar** la segunda al sincronizar (el producto ya se entregó: lo resuelve el Supervisor).
-- Si el stock en el servidor ya no alcanza al sincronizar, la venta queda **Rechazada** para revisión.
+- Si el stock en el servidor ya no alcanza al sincronizar, la venta **se acepta igual**: el stock queda en negativo y aparece en la campanita 🔔 hasta que se registre la compra.
 - Si la sesión vence mientras no hay internet, al volver hay que **iniciar sesión de nuevo** para que se envíe lo pendiente (no se pierde).
 - El cifrado local protege de quien copie los archivos del navegador, pero no de alguien que use el equipo desbloqueado con tu sesión abierta: usa bloqueo de pantalla.
 - Se recomienda abrir el sistema con internet al menos una vez al día en cada equipo, para refrescar el catálogo.

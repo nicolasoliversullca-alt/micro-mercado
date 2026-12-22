@@ -244,7 +244,7 @@ insert into public.sucursales (codigo, nombre)
 create table if not exists public.stock_sucursal (
   producto_id uuid not null references public.productos(id),
   sucursal_id uuid not null references public.sucursales(id),
-  stock int not null default 0 check (stock >= 0),
+  stock int not null default 0,  -- puede quedar en negativo: se vende aunque el sistema marque 0
   costo_promedio numeric(14,4) not null default 0,
   primary key (producto_id, sucursal_id)
 );
@@ -296,6 +296,8 @@ begin
     check (tipo in ('inicial','venta','compra','merma','anulacion','ajuste','traspaso_salida','traspaso_entrada'));
 end $$;
 create index if not exists ix_traspasos_fecha on public.traspasos (fecha_hora);
+-- Se permite vender sin stock: el stock puede quedar en negativo y se regulariza con la siguiente compra
+alter table public.stock_sucursal drop constraint if exists stock_sucursal_stock_check;
 -- Relleno para sistemas ya instalados: última compra de la sucursal; si no hay, el costo promedio.
 update public.stock_sucursal ss set ultimo_costo = coalesce(
     (select ci.monto_total / ci.cantidad from public.compra_items ci join public.compras c on c.id = ci.compra_id
@@ -614,9 +616,9 @@ begin
                from jsonb_array_elements(p_items) e group by 1 order by 1 loop
     select * into v_prod from public.productos where id = v_agg.pid and activo;
     if not found then raise exception 'Producto no encontrado.'; end if;
+    -- Se vende aunque no haya stock: el stock queda en negativo y aparece en las notificaciones
+    insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio) values (v_agg.pid, v_suc, 0, 0) on conflict do nothing;
     select * into v_ss from public.stock_sucursal where producto_id = v_agg.pid and sucursal_id = v_suc for update;
-    if not found or v_ss.stock < v_agg.q then
-      raise exception 'Stock insuficiente de %: en esta sucursal quedan %.', v_prod.descripcion, coalesce(v_ss.stock, 0); end if;
   end loop;
   select coalesce(sum(p.precio_venta * (e->>'cantidad')::int), 0) into v_total
     from jsonb_array_elements(p_items) e join public.productos p on p.id = (e->>'producto_id')::uuid;
@@ -727,7 +729,9 @@ begin
     select * into v_ss from public.stock_sucursal where producto_id = v_prod.id and sucursal_id = v_suc for update;
     v_ns := v_ss.stock + v_cant;
     update public.stock_sucursal set stock = v_ns,
-      costo_promedio = (v_ss.stock * v_ss.costo_promedio + v_monto) / v_ns,
+      -- con stock en 0 o negativo, el costo es el de esta compra (no se promedia con unidades que no existían)
+      costo_promedio = case when v_ss.stock <= 0 or v_ns <= 0 then round(v_monto / v_cant, 4)
+                            else (v_ss.stock * v_ss.costo_promedio + v_monto) / v_ns end,
       ultimo_costo = round(v_monto / v_cant, 4) where producto_id = v_prod.id and sucursal_id = v_suc;
     -- proveedor: se busca por nombre; si no existe todavía, se crea con solo el nombre (los demás datos se completan en Proveedores)
     v_pn := left(btrim(coalesce(v_item->>'proveedor', '')), 80); v_pid := null;
@@ -1102,7 +1106,7 @@ begin
     select * into v_sd from public.stock_sucursal where producto_id = v_agg.pid and sucursal_id = p_destino;
     v_cost := case when v_so.ultimo_costo > 0 then v_so.ultimo_costo else v_so.costo_promedio end; v_no := v_so.stock - v_agg.q; v_nd := v_sd.stock + v_agg.q;
     update public.stock_sucursal set stock = v_no where producto_id = v_agg.pid and sucursal_id = v_org;
-    update public.stock_sucursal set stock = v_nd, costo_promedio = (v_sd.stock * v_sd.costo_promedio + v_agg.q * v_cost) / v_nd, ultimo_costo = v_cost
+    update public.stock_sucursal set stock = v_nd, costo_promedio = case when v_sd.stock <= 0 or v_nd <= 0 then v_cost else (v_sd.stock * v_sd.costo_promedio + v_agg.q * v_cost) / v_nd end, ultimo_costo = v_cost
       where producto_id = v_agg.pid and sucursal_id = p_destino;
     insert into public.traspaso_items (traspaso_id, producto_id, cantidad, costo_unitario) values (v_tr.id, v_agg.pid, v_agg.q, v_cost);
     insert into public.movimientos_inventario (producto_id, tipo, cantidad, stock_resultante, referencia, usuario_id, sucursal_id)

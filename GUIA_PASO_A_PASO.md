@@ -177,3 +177,11 @@ Tu base de datos ya instalada: vuelve a pegar el `setup.sql` completo en el SQL 
 - "Correo o contraseña incorrectos": usa el correo y la contraseña que pusiste en setup.sql.
 - Error rojo al ejecutar el SQL: copia el mensaje completo y envíamelo.
 - Las contraseñas deben tener exactamente 6 caracteres, con al menos una letra y un número.
+
+## VENDER SIN STOCK Y CAMPANITA DE NOTIFICACIONES
+
+- La caja **ya no se bloquea** si el sistema marca 0 unidades: se vende igual y el stock queda en negativo (por ejemplo −3). En la venta actual aparece el aviso «quedará en negativo».
+- Arriba aparece la **campanita 🔔** con el número de productos en negativo de tu sucursal. Tócala para ver la lista y el botón **Registrar compra**.
+- **Se corrige solo:** al registrar la compra (o recibir un traspaso) se suma lo que llegó. Ejemplo: −3 + 10 = 7. Si el stock estaba en 0 o negativo, el costo pasa a ser el de esa compra.
+- Las ventas hechas **sin internet** ya no se rechazan por falta de stock al sincronizar.
+- Para activarlo en un sistema ya instalado, vuelve a pegar el `setup.sql` completo (es seguro repetirlo).
