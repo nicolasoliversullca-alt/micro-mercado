@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { fetchAll, sc, scope, trabajo } from './api';
-import { esc, fechaDe, fmtD, hoy, horaDe, m, mesTxt, nombreDeCorreo, rows, sumBy } from './format';
+import { esc, fechaDe, fmtD, hoy, horaDe, m, mesTxt, nombreDeCorreo, nombreP, rows, sumBy } from './format';
 import { printCtx, stamp, titulo } from './print';
 import type { Prod } from './store';
 
@@ -101,16 +101,16 @@ export async function masVendidos(): Promise<string | null> {
   return titulo('Productos más vendidos') + stamp() + rows(R, [['#', (a: any) => a.i, 'n'], ['Código', (a: any) => esc(a.c)], ['Producto', (a: any) => esc(a.n)], ['Unidades', (a: any) => a.q, 'n'], ['Ventas', (a: any) => m(a.v), 'n']]);
 }
 export function inventarioExistente(P: Prod[]): string {
-  return titulo('Lista de inventario existente') + stamp() + rows(P, [['Código', (x) => esc(x.codigo)], ['Producto', (x) => esc(x.descripcion)], ['Stock', (x) => x.stock, 'n'], ['Precio de compra', (x) => { const k = x.ultimo_costo && x.ultimo_costo > 0 ? x.ultimo_costo : x.costo_promedio; return k > 0 ? m(k) : 'Falta'; }, 'n'], ['Precio de venta', (x) => m(x.precio_venta), 'n'], ['Costo promedio', (x) => m(x.costo_promedio), 'n'], ['Valor', (x) => m(x.costo_promedio * x.stock), 'n']]) +
+  return titulo('Lista de inventario existente') + stamp() + rows(P, [['Código', (x) => esc(x.codigo)], ['Producto', (x) => esc(nombreP(x))], ['Stock', (x) => x.stock, 'n'], ['Precio de compra', (x) => { const k = x.ultimo_costo && x.ultimo_costo > 0 ? x.ultimo_costo : x.costo_promedio; return k > 0 ? m(k) : 'Falta'; }, 'n'], ['Precio de venta', (x) => m(x.precio_venta), 'n'], ['Costo promedio', (x) => m(x.costo_promedio), 'n'], ['Valor', (x) => m(x.costo_promedio * x.stock), 'n']]) +
     '<p><b>' + sumBy(P, (x) => x.stock) + '</b> unidades · Valor total: <b>' + m(sumBy(P, (x) => x.costo_promedio * x.stock)) + '</b></p>';
 }
 export function bajoMinimo(P: Prod[]): string {
   const L = P.filter((x) => x.stock <= x.stock_minimo);
-  return titulo('Productos bajo el stock mínimo') + stamp() + (L.length ? rows(L, [['Código', (x) => esc(x.codigo)], ['Producto', (x) => esc(x.descripcion)], ['Stock', (x) => x.stock, 'n'], ['Mínimo', (x) => x.stock_minimo, 'n'], ['Faltante', (x) => Math.max(x.stock_minimo - x.stock, 0), 'n']]) + '<p><b>' + L.length + '</b> productos por reponer</p>' : '<p>Ningún producto está bajo su stock mínimo.</p>');
+  return titulo('Productos bajo el stock mínimo') + stamp() + (L.length ? rows(L, [['Código', (x) => esc(x.codigo)], ['Producto', (x) => esc(nombreP(x))], ['Stock', (x) => x.stock, 'n'], ['Mínimo', (x) => x.stock_minimo, 'n'], ['Faltante', (x) => Math.max(x.stock_minimo - x.stock, 0), 'n']]) + '<p><b>' + L.length + '</b> productos por reponer</p>' : '<p>Ningún producto está bajo su stock mínimo.</p>');
 }
 export function controlBlanco(P: Prod[]): string {
   const bl = () => '<span class="blank">&nbsp;</span>';
-  return titulo('Control de inventario físico') + stamp() + rows(P, [['Código', (x) => esc(x.codigo)], ['Producto', (x) => esc(x.descripcion)], ['Stock en sistema', (x) => x.stock, 'n'], ['Conteo físico', bl], ['Diferencia', bl], ['Observación', () => '<span class="blank" style="min-width:140px">&nbsp;</span>']]) + firmas('Responsable del conteo');
+  return titulo('Control de inventario físico') + stamp() + rows(P, [['Código', (x) => esc(x.codigo)], ['Producto', (x) => esc(nombreP(x))], ['Stock en sistema', (x) => x.stock, 'n'], ['Conteo físico', bl], ['Diferencia', bl], ['Observación', () => '<span class="blank" style="min-width:140px">&nbsp;</span>']]) + firmas('Responsable del conteo');
 }
 export async function mermas(d: string | null): Promise<string | null> {
   const dd = d || hoy(); const um = await usuariosMap();
@@ -243,12 +243,13 @@ async function sucursalesLista(): Promise<{ id: string; codigo: string; nombre: 
   const { data } = await supabase.from('sucursales').select('id,codigo,nombre').eq('activa', true).order('codigo'); return data || [];
 }
 export async function existenciasPorSucursal(): Promise<string> {
-  const S = await sucursalesLista(); const prods = await fetchAll<any>((a, b) => supabase.from('productos').select('id,codigo,descripcion').eq('activo', true).order('codigo').range(a, b));
+  const S = await sucursalesLista(); const prods0 = await fetchAll<any>((a, b) => supabase.from('productos').select('id,codigo,descripcion,tamano').eq('activo', true).order('codigo').range(a, b));
   const stk = await fetchAll<any>((a, b) => supabase.from('stock_sucursal').select('producto_id,sucursal_id,stock,costo_promedio').range(a, b));
   const M = new Map<string, any>(); stk.forEach((x: any) => M.set(x.producto_id + '|' + x.sucursal_id, x));
+  const conStock = new Set(stk.map((x: any) => x.producto_id)); const prods = prods0.filter((p: any) => conStock.has(p.id));
   const tot = (p: any) => sumBy(S, (s) => +(M.get(p.id + '|' + s.id)?.stock ?? 0));
   const val = (p: any) => sumBy(S, (s) => { const x = M.get(p.id + '|' + s.id); return x ? +x.stock * +x.costo_promedio : 0; });
-  const cols: any[] = [['Código', (p: any) => esc(p.codigo)], ['Producto', (p: any) => esc(p.descripcion)]];
+  const cols: any[] = [['Código', (p: any) => esc(p.codigo)], ['Producto', (p: any) => esc((p.descripcion + ' ' + (p.tamano || '')).trim())]];
   S.forEach((s) => cols.push([esc(s.nombre), (p: any) => +(M.get(p.id + '|' + s.id)?.stock ?? 0), 'n']));
   cols.push(['Total', (p: any) => tot(p), 'n'], ['Valor (costo)', (p: any) => m(val(p)), 'n']);
   const T = S.map((s) => sumBy(prods, (p: any) => { const x = M.get(p.id + '|' + s.id); return x ? +x.stock : 0; }));

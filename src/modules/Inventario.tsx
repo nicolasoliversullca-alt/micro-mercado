@@ -23,7 +23,7 @@ const compra = (p: { ultimo_costo?: number; costo_promedio: number }) => (p.ulti
 const costo = (p: { ultimo_costo?: number; costo_promedio: number }) => (p.costo_promedio > 0 ? p.costo_promedio : p.ultimo_costo || 0);
 const MOTIVOS = ['Merma', 'Pérdida', 'Producto vencido', 'Producto dañado'];
 function Existencias() {
-  const { productos, fp, reload } = useCatalog(); const dlg = useDlg(); const { sucursal } = useAuth();
+  const { productos, fp, reload } = useCatalog(); const dlg = useDlg(); const { sucursal, hasSub } = useAuth(); const puedeBorrar = hasSub('Productos', 'Catálogo');
   const [c, setC] = useState(''); const [q, setQ] = useState(''); const [mo, setMo] = useState('Merma'); const [ob, setOb] = useState(''); const [msg, setMsg] = useState(''); const [bad, setBad] = useState(false);
   const [L, setL] = useState<any[]>([]); const cref = useRef<HTMLInputElement>(null); const x = fp(c);
   const cargar = async () => { const d = new Date(); d.setHours(0, 0, 0, 0); const { data } = await sc(supabase.from('mermas').select('fecha_hora,cantidad,motivo,observacion,productos(codigo,descripcion)')).gte('fecha_hora', d.toISOString()).order('fecha_hora', { ascending: false }); setL(data || []); };
@@ -64,7 +64,7 @@ function Existencias() {
           { h: 'Precio de venta', r: (p) => m(p.precio_venta), n: true },
           { h: 'Ganancia por unidad', r: (p) => (compra(p) > 0 ? <span className={p.precio_venta < compra(p) ? 'low' : ''}>{m(p.precio_venta - compra(p))} ({Math.round((p.precio_venta - compra(p)) / p.precio_venta * 100)}%)</span> : ''), n: true },
           { h: 'Valor (al costo)', r: (p) => m(costo(p) * Math.max(0, p.stock)), n: true },
-          { h: '', r: (p) => <button className="btn alt" title="Borrar producto" aria-label={'Borrar ' + p.codigo} style={{ padding: '4px 10px' }} onClick={() => borrar(p)}>🗑️ Borrar</button> }]} />
+          ...(puedeBorrar ? [{ h: '', r: (p: Prod) => <button className="btn alt" title="Borrar producto" aria-label={'Borrar ' + p.codigo} style={{ padding: '4px 10px' }} onClick={() => borrar(p)}>🗑️ Borrar</button> }] : [])]} />
         <p className="role" style={{ margin: '6px 0 0' }}>Precio de compra = lo que te costó la última vez (compra, carga de Excel o traspaso). «Falta» = todavía no tiene: regístralo en Compras o súbelo con «Cargar inventario desde Excel» (aquí a la izquierda), si no la ganancia sale mal.</p>
         {L.length > 0 && <><p style={{ margin: '16px 0 6px' }}><b>Ajustes registrados hoy</b></p><Tbl list={L} cols={[
           { h: 'Hora', r: (o) => horaDe(o.fecha_hora) }, { h: 'Código', r: (o) => o.productos?.codigo }, { h: 'Producto', r: (o) => o.productos?.descripcion }, { h: 'Cant.', r: (o) => o.cantidad, n: true }, { h: 'Motivo', r: (o) => o.motivo }, { h: 'Observación', r: (o) => o.observacion }]} /></>}

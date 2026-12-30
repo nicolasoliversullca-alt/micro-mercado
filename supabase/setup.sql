@@ -662,7 +662,8 @@ begin
     select * into v_prod from public.productos where id = (v_item->>'producto_id')::uuid;
     select * into v_ss from public.stock_sucursal where producto_id = v_prod.id and sucursal_id = v_suc;
     insert into public.recibo_items (recibo_id, producto_id, descripcion, cantidad, precio_unitario, costo_unitario)
-      values (v_rec.id, v_prod.id, btrim(v_prod.descripcion || ' ' || coalesce(v_prod.tamano, '')), (v_item->>'cantidad')::int, v_prod.precio_venta, v_ss.costo_promedio);
+      values (v_rec.id, v_prod.id, btrim(v_prod.descripcion || ' ' || coalesce(v_prod.tamano, '')), (v_item->>'cantidad')::int, v_prod.precio_venta,
+              case when v_ss.costo_promedio > 0 then v_ss.costo_promedio else coalesce(v_ss.ultimo_costo, 0) end);
   end loop;
   for v_agg in select (e->>'producto_id')::uuid as pid, sum((e->>'cantidad')::int) as q
                from jsonb_array_elements(p_items) e group by 1 order by 1 loop
@@ -891,7 +892,7 @@ begin
     select * into v_prod from public.productos where id = (v_item->>'producto_id')::uuid;
     if found then
       insert into public.control_fisico_items (control_id, producto_id, codigo, descripcion, stock_sistema, conteo_fisico, observacion)
-      values (v_id, v_prod.id, v_prod.codigo, v_prod.descripcion,
+      values (v_id, v_prod.id, v_prod.codigo, btrim(v_prod.descripcion || ' ' || coalesce(v_prod.tamano, '')),
               coalesce((select stock from public.stock_sucursal where producto_id = v_prod.id and sucursal_id = v_suc), 0),
               nullif(v_item->>'conteo_fisico', '')::int, left(coalesce(v_item->>'observacion', ''), 300));
     end if;
@@ -964,7 +965,7 @@ create or replace function public.borrar_producto(p_producto_id uuid, p_sucursal
 language plpgsql security definer set search_path = public as $$
 declare v_suc uuid; v_ss public.stock_sucursal; v_prod public.productos;
 begin
-  if not (public.tiene_acceso('Productos>Catálogo') or public.tiene_acceso('Inventario>Existencias y mermas')) then raise exception 'No tienes permiso para borrar productos.'; end if;
+  if not public.tiene_acceso('Productos>Catálogo') then raise exception 'Para borrar productos necesitas el permiso de Productos → Catálogo.'; end if;
   v_suc := public.sucursal_trabajo(p_sucursal_id);
   select * into v_prod from public.productos where id = p_producto_id for update;
   if not found then raise exception 'Producto no encontrado.'; end if;
