@@ -198,29 +198,30 @@ function parseCSV(t: string): string[][] {
   return rows;
 }
 function parseX(rows: any[][], existentes: Set<string>) {
-  const hd = (rows[0] || []).map(norm); const ix: any = { c: -1, n: -1, p: -1, m: -1, s: -1, t: -1, cb: -1 };
-  hd.forEach((t, i) => { if (t === 'codigo') ix.c = i; else if (t === 'descripcion' || t === 'producto' || t === 'nombre') ix.n = i; else if (t === 'precio de venta' || t === 'precio') ix.p = i; else if (t === 'stock minimo' || t === 'minimo') ix.m = i; else if (t === 'stock inicial' || t === 'stock' || t === 'existencia') ix.s = i; else if (t === 'tamano') ix.t = i; else if (t === 'codigo de barras' || t === 'codigo paralelo') ix.cb = i; });
+  const hd = (rows[0] || []).map(norm); const ix: any = { c: -1, n: -1, p: -1, k: -1, m: -1, s: -1, t: -1, cb: -1 };
+  hd.forEach((t, i) => { if (t === 'codigo') ix.c = i; else if (t === 'descripcion' || t === 'producto' || t === 'nombre') ix.n = i; else if (t === 'precio de venta' || t === 'precio') ix.p = i; else if (t === 'precio de compra' || t === 'precio compra' || t === 'costo' || t === 'costo unitario' || t === 'precio de costo') ix.k = i; else if (t === 'stock minimo' || t === 'minimo') ix.m = i; else if (t === 'stock inicial' || t === 'stock' || t === 'existencia') ix.s = i; else if (t === 'tamano') ix.t = i; else if (t === 'codigo de barras' || t === 'codigo paralelo') ix.cb = i; });
   if (ix.c < 0 || ix.n < 0 || ix.p < 0) return { fatal: 'No se encontraron las columnas Código, Descripción y Precio de venta. Usa el formato descargado.' } as any;
   const g = (w: any[], i: number) => (i < 0 || w[i] == null ? '' : String(w[i]).trim()); const seen: any = {}; const add: any[] = [], upd: any[] = [], err: any[] = [];
   for (let r = 1; r < rows.length; r++) {
     const w = rows[r]; const c = g(w, ix.c), n = g(w, ix.n), pv = g(w, ix.p); if (!c && !n && !pv) continue; const p = num(pv);
-    const er = !c ? 'Falta el código.' : !n ? 'Falta la descripción.' : !p ? 'Precio de venta inválido.' : seen[c] ? 'Código repetido en el archivo.' : '';
+    const kv = g(w, ix.k), k = kv === '' ? 0 : num(kv);
+    const er = !c ? 'Falta el código.' : !n ? 'Falta la descripción.' : !p ? 'Precio de venta inválido.' : kv !== '' && !(k >= 0 && k < 1e9) ? 'Precio de compra inválido.' : seen[c] ? 'Código repetido en el archivo.' : '';
     if (er) { err.push({ f: r + 1, c, e: er }); continue; } seen[c] = 1;
-    (existentes.has(c) ? upd : add).push({ codigo: c, descripcion: n, precio: p, stock_minimo: g(w, ix.m) === '' ? '' : String(Math.round(num(g(w, ix.m)))), stock_inicial: g(w, ix.s) === '' ? '' : String(Math.round(num(g(w, ix.s)))), tamano: g(w, ix.t), codigo_barras: g(w, ix.cb) });
+    (existentes.has(c) ? upd : add).push({ codigo: c, descripcion: n, precio: p, precio_compra: kv === '' ? '' : String(Math.round(k * 10000) / 10000), stock_minimo: g(w, ix.m) === '' ? '' : String(Math.round(num(g(w, ix.m)))), stock_inicial: g(w, ix.s) === '' ? '' : String(Math.round(num(g(w, ix.s)))), tamano: g(w, ix.t), codigo_barras: g(w, ix.cb) });
   }
   return { add, upd, err };
 }
-const CAB = ['Código', 'Descripción', 'Precio de venta', 'Stock mínimo', 'Stock inicial', 'Tamaño', 'Código de barras'];
+const CAB = ['Código', 'Descripción', 'Precio de venta', 'Precio de compra', 'Stock mínimo', 'Stock inicial', 'Tamaño', 'Código de barras'];
 
 function Exportacion() {
   const { productos, reload } = useCatalog(); const dlg = useDlg(); const on = useOnline();
   const [r, setR] = useState<any>(null); const [msg, setMsg] = useState(''); const [bad, setBad] = useState(false);
   const bajar = async (datos: boolean) => {
-    const rows: any[][] = [CAB]; if (datos) productos.forEach((p) => rows.push([p.codigo, p.descripcion, p.precio_venta, p.stock_minimo, p.stock, p.tamano, p.codigo_barras || '']));
+    const rows: any[][] = [CAB]; if (datos) productos.forEach((p) => rows.push([p.codigo, p.descripcion, p.precio_venta, (p.ultimo_costo && p.ultimo_costo > 0 ? p.ultimo_costo : p.costo_promedio) || '', p.stock_minimo, p.stock, p.tamano, p.codigo_barras || '']));
     const base = datos ? 'productos_' + hoy() : 'formato_productos';
     try {
-      const X = await import('xlsx'); const wb = X.utils.book_new(); const ws = X.utils.aoa_to_sheet(rows); (ws as any)['!cols'] = [{ wch: 14 }, { wch: 40 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 20 }]; X.utils.book_append_sheet(wb, ws, 'Productos');
-      if (!datos) X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['Instrucciones'], ['1. Llena una fila por producto en la hoja Productos.'], ['2. Código, Descripción y Precio de venta son obligatorios.'], ['3. Stock mínimo vacío = 5. Stock inicial vacío = 0.'], ['4. Si el código ya existe, se actualizan su descripción, precio, tamaño y stock mínimo. Su stock no cambia.'], ['5. No cambies los títulos de las columnas.']]), 'Instrucciones');
+      const X = await import('xlsx'); const wb = X.utils.book_new(); const ws = X.utils.aoa_to_sheet(rows); (ws as any)['!cols'] = [{ wch: 14 }, { wch: 40 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 20 }]; X.utils.book_append_sheet(wb, ws, 'Productos');
+      if (!datos) X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['Instrucciones'], ['1. Llena una fila por producto en la hoja Productos.'], ['2. Código, Descripción y Precio de venta son obligatorios.'], ['3. Precio de compra = lo que te costó cada unidad (sirve para calcular la ganancia). Stock mínimo vacío = 5. Stock inicial vacío = 0.'], ['4. Si el código ya existe, se actualizan su descripción, precios, tamaño y stock mínimo. Su stock no cambia.'], ['5. No cambies los títulos de las columnas.']]), 'Instrucciones');
       descargar(base + '.xlsx', X.write(wb, { bookType: 'xlsx', type: 'array' }), 'application/octet-stream'); setMsg('Archivo guardado: ' + base + '.xlsx'); setBad(false);
     } catch { descargar(base + '.csv', '\ufeff' + rows.map((x) => x.map((v) => (/[;"\n\r]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v)).join(';')).join('\r\n'), 'text/csv;charset=utf-8'); setMsg('Archivo guardado: ' + base + '.csv (se guardó como CSV, que Excel abre normal)'); setBad(false); }
   };
@@ -257,7 +258,7 @@ function Exportacion() {
       </Card>
       <Card title="¿Cuándo se usa?">
         <p>La <b>Exportación de Productos</b> se realiza <b>una sola vez</b>, al parametrizar el sistema, para cargar tu base de productos desde Excel.</p>
-        <ol style={{ paddingLeft: 20 }}><li>Pulsa <b>Descargar formato</b>.</li><li>Llena una fila por producto: código, descripción, precio, stock mínimo, stock inicial, tamaño y código de barras del envoltorio.</li><li>Pulsa <b>Subir archivo Excel</b> y revisa el resumen.</li><li>Pulsa <b>Importar</b>.</li></ol>
+        <ol style={{ paddingLeft: 20 }}><li>Pulsa <b>Descargar formato</b>.</li><li>Llena una fila por producto: código, descripción, precio de venta, precio de compra, stock mínimo, stock inicial, tamaño y código de barras del envoltorio.</li><li>Pulsa <b>Subir archivo Excel</b> y revisa el resumen.</li><li>Pulsa <b>Importar</b>.</li></ol>
         <p className="role">Después, los productos se crean y modifican desde el módulo Productos.</p>
       </Card>
     </Pgrid>

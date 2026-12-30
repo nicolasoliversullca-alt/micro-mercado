@@ -101,7 +101,7 @@ export async function masVendidos(): Promise<string | null> {
   return titulo('Productos más vendidos') + stamp() + rows(R, [['#', (a: any) => a.i, 'n'], ['Código', (a: any) => esc(a.c)], ['Producto', (a: any) => esc(a.n)], ['Unidades', (a: any) => a.q, 'n'], ['Ventas', (a: any) => m(a.v), 'n']]);
 }
 export function inventarioExistente(P: Prod[]): string {
-  return titulo('Lista de inventario existente') + stamp() + rows(P, [['Código', (x) => esc(x.codigo)], ['Producto', (x) => esc(x.descripcion)], ['Stock', (x) => x.stock, 'n'], ['Costo promedio', (x) => m(x.costo_promedio), 'n'], ['Valor', (x) => m(x.costo_promedio * x.stock), 'n']]) +
+  return titulo('Lista de inventario existente') + stamp() + rows(P, [['Código', (x) => esc(x.codigo)], ['Producto', (x) => esc(x.descripcion)], ['Stock', (x) => x.stock, 'n'], ['Precio de compra', (x) => { const k = x.ultimo_costo && x.ultimo_costo > 0 ? x.ultimo_costo : x.costo_promedio; return k > 0 ? m(k) : 'Falta'; }, 'n'], ['Precio de venta', (x) => m(x.precio_venta), 'n'], ['Costo promedio', (x) => m(x.costo_promedio), 'n'], ['Valor', (x) => m(x.costo_promedio * x.stock), 'n']]) +
     '<p><b>' + sumBy(P, (x) => x.stock) + '</b> unidades · Valor total: <b>' + m(sumBy(P, (x) => x.costo_promedio * x.stock)) + '</b></p>';
 }
 export function bajoMinimo(P: Prod[]): string {

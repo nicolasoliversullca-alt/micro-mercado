@@ -918,7 +918,7 @@ end $$;
 
 create or replace function public.importar_productos(p_filas jsonb, p_sucursal_id uuid default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare f jsonb; v_prod public.productos; v_nuevos int := 0; v_act int := 0; v_stock int; v_cod text; v_suc uuid;
+declare f jsonb; v_prod public.productos; v_nuevos int := 0; v_act int := 0; v_stock int; v_cod text; v_suc uuid; v_costo numeric(14,4);
 begin
   if not public.tiene_acceso('Configuración>Exportación de Productos') then raise exception 'No tienes permiso para importar productos.'; end if;
   v_suc := public.sucursal_trabajo(p_sucursal_id);
@@ -931,6 +931,8 @@ begin
     if (f->>'precio') is null or (f->>'precio') !~ '^[0-9]{1,9}(\.[0-9]{1,4})?$' or (f->>'precio')::numeric <= 0 then raise exception 'El producto «%» no tiene un precio válido.', v_cod; end if;
     if coalesce(f->>'stock_minimo', '') <> '' and (f->>'stock_minimo') !~ '^[0-9]{1,6}$' then raise exception 'El stock mínimo de «%» no es válido.', v_cod; end if;
     if coalesce(f->>'stock_inicial', '') <> '' and (f->>'stock_inicial') !~ '^[0-9]{1,6}$' then raise exception 'El stock inicial de «%» no es válido.', v_cod; end if;
+    if coalesce(f->>'precio_compra', '') <> '' and (f->>'precio_compra') !~ '^[0-9]{1,9}(\.[0-9]{1,4})?$' then raise exception 'El precio de compra de «%» no es válido.', v_cod; end if;
+    v_costo := coalesce(nullif(f->>'precio_compra', '')::numeric, 0);
     select * into v_prod from public.productos where codigo = v_cod;
     if found then
       update public.productos set descripcion = f->>'descripcion', precio_venta = (f->>'precio')::numeric,
@@ -938,6 +940,12 @@ begin
         tamano = coalesce(nullif(f->>'tamano', ''), tamano),
         codigo_barras = coalesce(nullif(btrim(f->>'codigo_barras'), ''), codigo_barras)
       where id = v_prod.id;
+      -- precio de compra de ESTA sucursal: queda como último costo (y como promedio si todavía no tenía)
+      if v_costo > 0 then
+        insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio, ultimo_costo) values (v_prod.id, v_suc, 0, v_costo, v_costo)
+          on conflict (producto_id, sucursal_id) do update set ultimo_costo = v_costo,
+            costo_promedio = case when public.stock_sucursal.costo_promedio > 0 then public.stock_sucursal.costo_promedio else v_costo end;
+      end if;
       v_act := v_act + 1;
     else
       v_stock := coalesce(nullif(f->>'stock_inicial', '')::int, 0);
@@ -945,9 +953,11 @@ begin
       values (v_cod, nullif(btrim(coalesce(f->>'codigo_barras', '')), ''), f->>'descripcion', coalesce(f->>'tamano', ''),
               (f->>'precio')::numeric, coalesce(nullif(f->>'stock_minimo', '')::int, 5))
       returning * into v_prod;
-      if v_stock > 0 then
-        insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio) values (v_prod.id, v_suc, v_stock, 0)
+      if v_stock > 0 or v_costo > 0 then
+        insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio, ultimo_costo) values (v_prod.id, v_suc, v_stock, v_costo, v_costo)
           on conflict (producto_id, sucursal_id) do update set stock = public.stock_sucursal.stock + excluded.stock;
+      end if;
+      if v_stock > 0 then
         insert into public.movimientos_inventario (producto_id, tipo, cantidad, stock_resultante, referencia, usuario_id, sucursal_id)
         values (v_prod.id, 'inicial', v_stock, v_stock, 'Carga inicial', auth.uid(), v_suc);
       end if;

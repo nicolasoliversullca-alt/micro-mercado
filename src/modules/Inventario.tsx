@@ -15,6 +15,10 @@ export function Inventario() {
   return (<><Tabs value={t} onChange={setTab} items={[...(a ? [{ k: 'e', t: 'Existencias y mermas' }] : []), ...(b ? [{ k: 'c', t: 'Control de inventario físico' }] : []), ...(c ? [{ k: 't', t: 'Traspasos' }] : [])]} />{t === 'e' ? <Existencias /> : t === 'c' ? <Control /> : <Traspasos />}</>);
 }
 
+/** Lo que costó la última vez; si no hay, el costo promedio. */
+const compra = (p: { ultimo_costo?: number; costo_promedio: number }) => (p.ultimo_costo && p.ultimo_costo > 0 ? p.ultimo_costo : p.costo_promedio);
+/** Costo para valorizar el stock: el promedio; si no hay, el de la última compra. */
+const costo = (p: { ultimo_costo?: number; costo_promedio: number }) => (p.costo_promedio > 0 ? p.costo_promedio : p.ultimo_costo || 0);
 const MOTIVOS = ['Merma', 'Pérdida', 'Producto vencido', 'Producto dañado'];
 function Existencias() {
   const { productos, fp, reload } = useCatalog(); const dlg = useDlg();
@@ -52,7 +56,11 @@ function Existencias() {
         <Tbl list={productos} empty="Todavía no hay productos." cols={[
           { h: 'Código', r: (p) => p.codigo }, { h: 'Producto', r: (p) => p.descripcion },
           { h: 'Stock', r: (p) => (p.stock <= p.stock_minimo ? <span className="low">{p.stock} (bajo)</span> : p.stock), n: true }, { h: 'Mín.', r: (p) => p.stock_minimo, n: true },
-          { h: 'Costo promedio', r: (p) => m(p.costo_promedio), n: true }, { h: 'Valor', r: (p) => m(p.costo_promedio * p.stock), n: true }]} />
+          { h: 'Precio de compra', r: (p) => (compra(p) > 0 ? m(compra(p)) : <span className="low">Falta</span>), n: true },
+          { h: 'Precio de venta', r: (p) => m(p.precio_venta), n: true },
+          { h: 'Ganancia por unidad', r: (p) => (compra(p) > 0 ? <span className={p.precio_venta < compra(p) ? 'low' : ''}>{m(p.precio_venta - compra(p))} ({Math.round((p.precio_venta - compra(p)) / p.precio_venta * 100)}%)</span> : ''), n: true },
+          { h: 'Valor (al costo)', r: (p) => m(costo(p) * Math.max(0, p.stock)), n: true }]} />
+        <p className="role" style={{ margin: '6px 0 0' }}>Precio de compra = lo que te costó la última vez (compra, carga de Excel o traspaso). «Falta» = todavía no tiene: regístralo en Compras o súbelo en el Excel de Configuración → Exportación de Productos, si no la ganancia sale mal.</p>
         {L.length > 0 && <><p style={{ margin: '16px 0 6px' }}><b>Ajustes registrados hoy</b></p><Tbl list={L} cols={[
           { h: 'Hora', r: (o) => horaDe(o.fecha_hora) }, { h: 'Código', r: (o) => o.productos?.codigo }, { h: 'Producto', r: (o) => o.productos?.descripcion }, { h: 'Cant.', r: (o) => o.cantidad, n: true }, { h: 'Motivo', r: (o) => o.motivo }, { h: 'Observación', r: (o) => o.observacion }]} /></>}
       </div>
