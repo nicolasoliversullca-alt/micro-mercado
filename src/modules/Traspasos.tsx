@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth, useCatalog, useDlg } from '../lib/store';
 import { mutate } from '../lib/api';
 import { supabase } from '../lib/supabase';
-import { esc, fechaDe, fmtD, hoy, horaDe, m, num, sumBy, uuid } from '../lib/format';
+import { esc, fechaDe, fmtD, hoy, horaDe, m, num, sumBy, uuid, nombreP } from '../lib/format';
 import { printHtml, stamp, titulo } from '../lib/print';
 import { Card, Msg, Pgrid, Tabs, Tbl } from '../components/ui';
 
@@ -43,7 +43,7 @@ function Nuevo() {
     if (!x) { aviso('Escribe un código de producto válido.'); return null; }
     if (cant < 1) { aviso('Escribe la cantidad en unidades.'); return null; }
     if (cant + enLista(x.id, ed) > x.stock) { aviso('No alcanza el stock de esta sucursal: quedan ' + x.stock + '.'); return null; }
-    return { id: x.id, codigo: x.codigo, nombre: x.descripcion, q: cant };
+    return { id: x.id, codigo: x.codigo, nombre: nombreP(x), q: cant };
   };
   const agregar = () => { if (ed >= 0) return modificar(); const o = valida(); if (!o) return; const ex = L.find((i) => i.id === o.id); setL(ex ? L.map((i) => (i.id === o.id ? { ...i, q: i.q + o.q } : i)) : [...L, o]); reset('Agregado: ' + o.nombre); };
   const modificar = () => { if (ed < 0) return; const o = valida(); if (!o) return; setL(L.map((i, k) => (k === ed ? o : i))); reset('Ítem modificado: ' + o.nombre); };
@@ -73,7 +73,7 @@ function Nuevo() {
             <label>Nota (opcional)<input value={nota} maxLength={200} onChange={(e) => setNota(e.target.value)} /></label>
             <label>Código del producto<input ref={cref} autoComplete="off" value={c} readOnly={ed >= 0} className={ed >= 0 ? 'ro' : ''} onChange={(e) => setC(e.target.value)} /></label>
           </div>
-          <div className="sum" style={{ fontSize: 15, fontWeight: 500 }}>{!c.trim() ? 'Escribe el código del producto.' : x ? <><b>{x.descripcion}</b> · Stock aquí: {x.stock} · Costo últ. compra: <b>{m(costoDe(x.codigo))}</b> c/u</> : <span className="bad">No existe ese código.</span>}</div>
+          <div className="sum" style={{ fontSize: 15, fontWeight: 500 }}>{!c.trim() ? 'Escribe el código del producto.' : x ? <><b>{nombreP(x)}</b> · Stock aquí: {x.stock} · Costo últ. compra: <b>{m(costoDe(x.codigo))}</b> c/u</> : <span className="bad">No existe ese código.</span>}</div>
           <div className="frm"><label>Cantidad (unidades)<input inputMode="numeric" value={q} onChange={(e) => setQ(e.target.value)} /></label></div>
           <div className="act"><button className="btn" onClick={agregar}>Agregar a la lista</button><button className="btn alt b2" disabled={ed < 0} onClick={modificar}>Modificar</button><button className="btn alt b3" disabled={ed < 0} onClick={eliminar}>Eliminar</button>{ed >= 0 && <button className="btn alt" onClick={() => reset('')}>Cancelar</button>}</div>
           <Msg text={msg} error={bad} />

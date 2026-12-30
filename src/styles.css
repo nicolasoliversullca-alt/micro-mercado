@@ -209,7 +209,7 @@ tfoot td{font-weight:800}
 .dlg-box{background:var(--surf);color:var(--ink);border-radius:20px;padding:26px 24px;width:min(420px,100%);text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .dlg-ic{font-size:54px;line-height:1}
 .dlg-box h3{margin:10px 0 6px;font-size:22px}
-.dlg-box p{margin:0 0 18px;opacity:.85}
+.dlg-box p{margin:0 0 18px;opacity:.85;white-space:pre-line}
 .dlg-box .btn{min-width:160px}
 .rh{display:grid;grid-template-columns:1fr 1.5fr 1fr;align-items:center;gap:14px;padding-bottom:12px;margin-bottom:16px;border-bottom:3px solid var(--acc)}
 .rh-l{min-width:0}

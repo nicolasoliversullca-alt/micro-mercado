@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth, useCatalog, useDlg, useOnline, Prod } from '../lib/store';
 import { mutate, rpc, sc } from '../lib/api';
 import { supabase } from '../lib/supabase';
-import { esc, fmtD, hoy, horaDe, m, nowTime, num, uuid } from '../lib/format';
+import { esc, fmtD, hoy, horaDe, m, nowTime, num, uuid, nombreP } from '../lib/format';
 import { printHtml, ticketHtml } from '../lib/print';
 import { Card, Html, Msg, Pgrid, Tabs, Tbl, Thumb } from '../components/ui';
 import { CameraScanner } from '../components/Scanner';
@@ -39,11 +39,11 @@ function Ventas() {
 
   const T = cart.reduce((s, i) => s + i.precio * i.q, 0);
   const cliSel = clientes.find((c) => c.codigo === cliTxt.trim());
-  const lista = productos.filter((p) => { const t = q.toLowerCase(); return !t || p.descripcion.toLowerCase().includes(t) || p.codigo.toLowerCase().includes(t) || (p.codigo_barras || '').includes(t); }).slice(0, 80);
+  const lista = productos.filter((p) => { const t = q.toLowerCase(); return !t || nombreP(p).toLowerCase().includes(t) || p.codigo.toLowerCase().includes(t) || (p.codigo_barras || '').includes(t); }).slice(0, 80);
 
   const add = (p: Prod): boolean => {
     const cur = cartRef.current; const ex = cur.find((i) => i.id === p.id); const nq = (ex?.q || 0) + 1;
-    const next = ex ? cur.map((i) => (i.id === p.id ? { ...i, q: nq } : i)) : [...cur, { id: p.id, codigo: p.codigo, nombre: p.descripcion, precio: p.precio_venta, q: 1 }];
+    const next = ex ? cur.map((i) => (i.id === p.id ? { ...i, q: nq } : i)) : [...cur, { id: p.id, codigo: p.codigo, nombre: nombreP(p), precio: p.precio_venta, q: 1 }];
     cartRef.current = next; setCart(next); setSel(p); setLast(null); return true;
   };
   const cambiarQ = (id: string, d: number) => { const p = productos.find((x) => x.id === id); setCart((c) => c.flatMap((i) => { if (i.id !== id) return [i]; const nq = i.q + d; if (nq <= 0) return []; return [{ ...i, q: nq }]; })); };
@@ -96,12 +96,12 @@ function Ventas() {
           </div>
           <div className="photo" style={{ background: foto?.imagen_url ? 'var(--bg)' : '#e8e8e8', color: foto?.imagen_url ? 'var(--ink)' : '#1f2a24' }}>
             {foto?.imagen_url ? <img src={foto.imagen_url} alt="" style={{ height: 90, maxWidth: '100%', objectFit: 'contain', borderRadius: 8 }} /> : <i>{foto ? '📦' : '📷'}</i>}
-            <span>{foto ? foto.descripcion : 'Foto del producto'}</span><small>{foto ? m(foto.precio_venta) + ' · Stock ' + foto.stock : 'Agrega un producto para verlo aquí'}</small>
+            <span>{foto ? nombreP(foto) : 'Foto del producto'}</span><small>{foto ? m(foto.precio_venta) + ' · Stock ' + foto.stock : 'Agrega un producto para verlo aquí'}</small>
           </div>
           <div id="plist">
             {lista.length ? lista.map((p) => (
               <div className="item" key={p.id}>
-                <div style={{ display: 'flex', alignItems: 'center' }}><Thumb url={p.imagen_url} /><div>{p.descripcion}<small>Código {p.codigo} · {m(p.precio_venta)}{p.stock <= 0 ? ' · Sin stock' : ''}</small></div></div>
+                <div style={{ display: 'flex', alignItems: 'center' }}><Thumb url={p.imagen_url} /><div>{nombreP(p)}<small>Código {p.codigo} · {m(p.precio_venta)}{p.stock <= 0 ? ' · Sin stock' : ''}</small></div></div>
                 <button className="btn" onClick={() => add(p)}>Agregar</button>
               </div>
             )) : <div className="role">No hay productos con ese texto o código.</div>}
@@ -148,7 +148,7 @@ function Ventas() {
           </div>
         </div>
       </div>
-      {cam && <CameraScanner continuous onClose={() => setCam(false)} onCode={(code) => { const p = fp(code); if (!p) return 'Código ' + code + ' no registrado'; return add(p) ? '✅ Agregado: ' + p.descripcion : ''; }} />}
+      {cam && <CameraScanner continuous onClose={() => setCam(false)} onCode={(code) => { const p = fp(code); if (!p) return 'Código ' + code + ' no registrado'; return add(p) ? '✅ Agregado: ' + nombreP(p) : ''; }} />}
     </>
   );
 }

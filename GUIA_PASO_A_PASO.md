@@ -185,3 +185,13 @@ Tu base de datos ya instalada: vuelve a pegar el `setup.sql` completo en el SQL 
 - **Se corrige solo:** al registrar la compra (o recibir un traspaso) se suma lo que llegó. Ejemplo: −3 + 10 = 7. Si el stock estaba en 0 o negativo, el costo pasa a ser el de esa compra.
 - Las ventas hechas **sin internet** ya no se rechazan por falta de stock al sincronizar.
 - Para activarlo en un sistema ya instalado, vuelve a pegar el `setup.sql` completo (es seguro repetirlo).
+
+## CADA SUCURSAL CON SUS PRODUCTOS, CARGA DE EXCEL, TAMAÑOS, PRECIO DE COMPRA Y BORRAR
+
+- **Cada sucursal ve solo sus productos.** Un producto aparece en una sucursal cuando se crea ahí, se compra ahí, llega por traspaso o se carga con el Excel. El código y el precio de venta son los mismos en toda la empresa; el **stock** y el **precio de compra** son de cada sucursal. Al instalar esta versión, los productos que no estaban en ninguna sucursal pasan a la sucursal principal.
+- Si en Productos escribes un código que ya existe en otra sucursal, aparece el botón **Agregar a esta sucursal** (queda con stock 0).
+- **Cargar inventario desde Excel** (Inventario → Existencias y mermas, y también Configuración → Exportación de Productos): sube un Excel con código, descripción, tamaño, precio de venta, precio de compra y **stock**. Reconoce títulos como Stock, Cantidad o Existencia; Tamaño o Presentación; Precio de compra o Costo. Muestra una vista previa antes de cargar. Si hay productos que ya están en la sucursal, pregunta si el stock se **reemplaza** (queda el número del Excel) o se **suma** (se agrega al que hay). Solo cambia la sucursal elegida.
+- **Varios tamaños:** cada tamaño es un producto con su propio código, precio y stock (por ejemplo, «Oreo 250 g» y «Oreo 700 g»). En Productos, elige un producto y pulsa **Agregar otro tamaño**. En el Excel, pon cada tamaño en su propia fila.
+- **Precio de compra:** la tabla de Inventario muestra el precio de compra, el de venta y la **ganancia por unidad**. «Falta» quiere decir que ese producto aún no tiene precio de compra: cárgalo con el Excel o con una compra, para que la ganancia salga bien.
+- **Borrar un producto:** botón 🗑️ Borrar en la tabla de Inventario o **Borrar producto** en Productos. Siempre pregunta «¿Seguro que quieres borrar el producto?» (Sí / No). Sale solo de la sucursal donde estás; si nadie más lo tiene y nunca se vendió, se borra del todo; si tiene ventas, se oculta y los recibos viejos se conservan.
+Vuelve a pegar el `setup.sql` completo en Supabase (es seguro repetirlo).

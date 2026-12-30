@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import { useAuth, useCatalog, useDlg, Prod } from '../lib/store';
-import { mutate, subirImagen } from '../lib/api';
-import { m, num, uuid } from '../lib/format';
+import { mutate, rpc, subirImagen } from '../lib/api';
+import { m, nombreP, num, uuid } from '../lib/format';
 import { LBG, lblHtml, lblPages, printHtml } from '../lib/print';
 import { masVendidos, todosProductos } from '../lib/reports';
 import { Card, Html, Msg, Pgrid, Tabs, Tbl, Thumb } from '../components/ui';
 import { CameraScanner } from '../components/Scanner';
+import { borrarProducto } from '../lib/borrar';
 
 export function Productos() {
   const { hasSub } = useAuth(); const a = hasSub('Productos', 'Catálogo'); const b = hasSub('Productos', 'Códigos de barras');
@@ -22,7 +23,7 @@ export function Productos() {
 const F0 = { id: '', codigo: '', codigo_barras: '', descripcion: '', tamano: '', precio: '', stock_minimo: '5', imagen_url: '', version: null as number | null | undefined };
 
 function Catalogo() {
-  const { productos, reload } = useCatalog(); const dlg = useDlg();
+  const { productos, todos, reload } = useCatalog(); const dlg = useDlg(); const { sucursal } = useAuth();
   const [f, setF] = useState({ ...F0 }); const [msg, setMsg] = useState(''); const [bad, setBad] = useState(false); const [cam, setCam] = useState(false); const [q, setQ] = useState(''); const [subiendo, setSub] = useState(false);
   const cref = useRef<HTMLInputElement>(null); const ed = !!f.id;
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }));
@@ -33,13 +34,27 @@ function Catalogo() {
     const codigo = f.codigo.trim(); let cb = f.codigo_barras.trim(); if (cb === codigo) cb = '';
     if (!codigo) return aviso('Escribe el código.'); if (!f.descripcion.trim()) return aviso('Escribe la descripción.'); if (!num(f.precio)) return aviso('Escribe el precio de venta.');
     if (productos.some((p) => p.id !== f.id && p.codigo === codigo)) { aviso('Ese código ya existe.'); return dlg.alert('Este código ya existe', 'El código ' + codigo + ' ya está asignado a otro producto. Usa un código distinto.').then(() => cref.current?.focus()); }
-    if (cb && productos.some((p) => p.id !== f.id && (p.codigo === cb || p.codigo_barras === cb))) { aviso('Ese código de barras ya está asignado a otro producto.'); return dlg.alert('Código de barras repetido', 'El código de barras ' + cb + ' ya está asignado a otro producto.'); }
+    if (!ed && otro) { aviso('Ese código ya es de «' + nombreP(otro) + '» en otra sucursal. Usa «Agregar a esta sucursal» o un código distinto.'); return; }
+    if (cb && todos.some((p) => p.id !== f.id && (p.codigo === cb || p.codigo_barras === cb))) { aviso('Ese código de barras ya está asignado a otro producto.'); return dlg.alert('Código de barras repetido', 'El código de barras ' + cb + ' ya está asignado a otro producto.'); }
     try {
-      const r = await mutate('guardar_producto', { p_id: f.id || uuid(), p_codigo: codigo, p_codigo_barras: cb, p_descripcion: f.descripcion, p_tamano: f.tamano, p_precio: num(f.precio), p_stock_minimo: Math.round(num(f.stock_minimo)), p_imagen_url: f.imagen_url, ...(f.id && f.version ? { p_version: f.version } : {}) }, 'Producto ' + codigo);
+      const r = await mutate('guardar_producto', { p_id: f.id || uuid(), p_codigo: codigo, p_codigo_barras: cb, p_descripcion: f.descripcion, p_tamano: f.tamano, p_precio: num(f.precio), p_stock_minimo: Math.round(num(f.stock_minimo)), p_imagen_url: f.imagen_url, ...(f.id && f.version ? { p_version: f.version } : {}), p_sucursal_id: sucursal?.id }, 'Producto ' + codigo);
       aviso(r.queued ? 'Guardado sin internet: se enviará cuando vuelva la conexión.' : (ed ? 'Cambios guardados: ' : 'Producto creado: ') + f.descripcion, false);
       setF({ ...F0 }); if (!r.queued) await reload(); setTimeout(() => cref.current?.focus(), 30);
     } catch (e: any) { aviso(e.message); dlg.alert('No se pudo guardar', e.message); }
   };
+  // producto que ya existe en la empresa pero no en esta sucursal (mismo código)
+  const otro = !ed && f.codigo.trim() ? todos.find((p) => p.codigo === f.codigo.trim() && !productos.some((x) => x.id === p.id)) : undefined;
+  const agregarAqui = async (p: Prod) => {
+    try { await rpc('agregar_producto_sucursal', { p_producto_id: p.id, p_sucursal_id: sucursal?.id }); aviso('Agregado a ' + (sucursal?.nombre || 'esta sucursal') + ': ' + nombreP(p) + ' (stock 0). Carga su stock con una compra o con el Excel de Inventario.', false); setF({ ...F0 }); await reload(); }
+    catch (e: any) { aviso(e.message); dlg.alert('No se pudo agregar', e.message); }
+  };
+  const borrarAqui = async () => {
+    const p = productos.find((x) => x.id === f.id); if (!p) return;
+    try { const t = await borrarProducto(p, sucursal, dlg); if (t) { aviso(t, false); setF({ ...F0 }); await reload(); } }
+    catch (e: any) { aviso(e.message); dlg.alert('No se pudo borrar', e.message); }
+  };
+  // otro tamaño del mismo producto: es un producto aparte con su código, precio y stock
+  const otroTamano = () => { setF({ ...F0, descripcion: f.descripcion, stock_minimo: f.stock_minimo, imagen_url: f.imagen_url }); aviso('Escribe el código, el tamaño y el precio del nuevo tamaño de «' + f.descripcion + '».', false); setTimeout(() => cref.current?.focus(), 30); };
   const elegir = (p: Prod) => { setF({ id: p.id, codigo: p.codigo, codigo_barras: p.codigo_barras || '', descripcion: p.descripcion, tamano: p.tamano, precio: String(p.precio_venta), stock_minimo: String(p.stock_minimo), imagen_url: p.imagen_url, version: p.version }); setMsg(''); window.scrollTo(0, 0); };
   const foto = async (file?: File) => { if (!file) return; setSub(true); try { set('imagen_url', await subirImagen(file, 'productos')); } catch (e: any) { dlg.alert('No se pudo subir la imagen', e.message); } finally { setSub(false); } };
   const imprimir = async (k: 'todos' | 'vendidos') => { try { const h = k === 'todos' ? todosProductos(productos) : await masVendidos(); if (h) printHtml(h); else dlg.alert('Sin datos', 'Todavía no hay ventas registradas.'); } catch (e: any) { dlg.alert('No se pudo generar el reporte', e.message); } };
@@ -54,6 +69,7 @@ function Catalogo() {
               <label>Código de barras del envoltorio (opcional)
                 <div style={{ display: 'flex', gap: 8 }}><input style={{ flex: 1 }} inputMode="numeric" value={f.codigo_barras} placeholder="Escanéalo con el lector o la cámara" onChange={(x) => set('codigo_barras', x.target.value)} />
                   <button type="button" className="btn alt" style={{ whiteSpace: 'nowrap' }} onClick={() => setCam(true)}>📷 Escanear</button></div></label>
+              {otro && <div className="sum" style={{ fontSize: 14, fontWeight: 500 }}>Ese código ya existe en otra sucursal: <b>{nombreP(otro)}</b> ({m(otro.precio_venta)}). <button type="button" className="btn" style={{ padding: '4px 12px', marginLeft: 6 }} onClick={() => agregarAqui(otro)}>Agregar a esta sucursal</button></div>}
               <label>Descripción del producto<input value={f.descripcion} onChange={(x) => set('descripcion', x.target.value)} /></label>
               <label>Tamaño (ejemplo: M2, 500 g, 1 L)<input value={f.tamano} onChange={(x) => set('tamano', x.target.value)} /></label>
               <label>Precio de venta (Bs)<input inputMode="decimal" value={f.precio} onChange={(x) => set('precio', x.target.value)} /></label>
@@ -64,6 +80,7 @@ function Catalogo() {
               <label style={{ fontSize: 13, color: 'var(--mut)', flex: 1 }}>Imagen del producto{subiendo && ' (subiendo…)'}<input type="file" accept="image/*" onChange={(x) => foto(x.target.files?.[0])} /></label>
             </div>
             <div className="act"><button className="btn" onClick={guardar}>Guardar producto</button><button className="btn alt b2" disabled={!ed} onClick={guardar}>Modificar producto</button><button className="btn alt b3" disabled={!ed && !f.codigo} onClick={() => { setF({ ...F0 }); setMsg(''); }}>Cancelar</button></div>
+            {ed && <div className="prow" style={{ marginTop: 8 }}><button className="btn alt" onClick={otroTamano}>➕ Agregar otro tamaño</button><button className="btn alt" onClick={borrarAqui}>🗑️ Borrar producto</button></div>}
             <Msg text={msg} error={bad} />
           </Card>
         </div>
@@ -73,7 +90,7 @@ function Catalogo() {
           <Tbl list={lista} empty="Todavía no hay productos. Crea el primero con el formulario." cols={[
             { h: 'Foto', r: (p) => <Thumb url={p.imagen_url} /> }, { h: 'Código', r: (p) => p.codigo }, { h: 'Cód. barras', r: (p) => p.codigo_barras || '—' },
             { h: 'Descripción', r: (p) => <div style={{ minWidth: 240 }}>{p.descripcion}</div> }, { h: 'Tamaño', r: (p) => <div style={{ minWidth: 130 }}>{p.tamano}</div> },
-            { h: 'Precio', r: (p) => m(p.precio_venta), n: true }, { h: 'Mín.', r: (p) => p.stock_minimo, n: true },
+            { h: 'Precio', r: (p) => m(p.precio_venta), n: true }, { h: 'Stock', r: (p) => p.stock, n: true }, { h: 'Mín.', r: (p) => p.stock_minimo, n: true },
             { h: '', r: (p) => <button className="btn alt" style={{ padding: '4px 12px' }} onClick={() => elegir(p)}>Elegir</button> },
           ]} />
         </div>

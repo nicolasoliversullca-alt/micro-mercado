@@ -132,21 +132,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 /* ---------------- Catálogo (productos y clientes) con copia local ---------------- */
-type CatCtx = { productos: Prod[]; clientes: Cli[]; cargando: boolean; reload: () => Promise<void>; fp: (code: string) => Prod | undefined; cli: (code: string) => Cli | undefined; ajusteLocal: (items: { id: string; q: number }[], credito: { id: string; monto: number } | null) => void };
+type CatCtx = { productos: Prod[]; /** todos los productos de la empresa (también los que esta sucursal no tiene) */ todos: Prod[]; fpTodos: (code: string) => Prod | undefined; clientes: Cli[]; cargando: boolean; reload: () => Promise<void>; fp: (code: string) => Prod | undefined; cli: (code: string) => Cli | undefined; ajusteLocal: (items: { id: string; q: number }[], credito: { id: string; monto: number } | null) => void };
 const Cat = createContext<CatCtx>(null as any);
 export const useCatalog = () => useContext(Cat);
 
 export function CatalogProvider({ children }: { children: ReactNode }) {
   const { me, sucursal } = useAuth(); const sid = sucursal?.id || '';
   const [productos, setP] = useState<Prod[]>([]);
+  const [todos, setT] = useState<Prod[]>([]);
   const [clientes, setC] = useState<Cli[]>([]);
   const [cargando, setCargando] = useState(false);
-  const ref = useRef({ p: [] as Prod[], c: [] as Cli[] }); ref.current = { p: productos, c: clientes };
+  const ref = useRef({ p: [] as Prod[], c: [] as Cli[], t: [] as Prod[] }); ref.current = { p: productos, c: clientes, t: todos };
   const ultima = useRef('');
 
   const reload = useCallback(async () => {
     if (!me || !sid) return; setCargando(true);
-    if (ultima.current !== sid) { ultima.current = sid; setP([]); setC([]); }
+    if (ultima.current !== sid) { ultima.current = sid; setP([]); setC([]); setT([]); }
     try {
       if (!navigator.onLine) throw new Error('offline');
       const red = async () => {
@@ -156,37 +157,41 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
       const sal = await fetchAll<any>((a, b) => supabase.from('v_clientes_saldo').select('cliente_id,deuda,disponible').eq('sucursal_id', sid).range(a, b));
       const ms = new Map(stk.map((x: any) => [x.producto_id, x]));
       const mp = new Map(sal.map((s: any) => [s.cliente_id, s]));
-      const P = prods.map((p: any) => ({ ...p, precio_venta: +p.precio_venta, stock: +(ms.get(p.id)?.stock ?? 0), costo_promedio: +(ms.get(p.id)?.costo_promedio ?? 0), ultimo_costo: +(ms.get(p.id)?.ultimo_costo ?? 0) })) as Prod[];
+      const T = prods.map((p: any) => ({ ...p, precio_venta: +p.precio_venta, stock: +(ms.get(p.id)?.stock ?? 0), costo_promedio: +(ms.get(p.id)?.costo_promedio ?? 0), ultimo_costo: +(ms.get(p.id)?.ultimo_costo ?? 0) })) as Prod[];
+      // cada sucursal ve solo los productos que tiene (los que están en su stock, aunque sea 0)
+      const P = T.filter((p) => ms.has(p.id));
       const C = cls.map((c: any) => ({ ...c, monto_maximo: +c.monto_maximo, deuda: +(mp.get(c.id)?.deuda ?? 0), disponible: +(mp.get(c.id)?.disponible ?? c.monto_maximo) })) as Cli[];
-      return { P, C };
+      return { P, C, T };
       };
-      const { P, C } = await lim(red(), 15000); setP(P); setC(C); kvSetS('catalog_' + sid, { P, C });
+      const { P, C, T } = await lim(red(), 15000); setP(P); setC(C); setT(T); kvSetS('catalog_' + sid, { P, C, T });
     } catch {
-      const c = await kvGetS<{ P: Prod[]; C: Cli[] }>('catalog_' + sid); if (c) { setP(c.P); setC(c.C); }
+      const c = await kvGetS<{ P: Prod[]; C: Cli[]; T?: Prod[] }>('catalog_' + sid); if (c) { setP(c.P); setC(c.C); setT(c.T || c.P); }
     } finally { setCargando(false); }
   }, [me, sid]);
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => { const f = () => { reload(); }; const g = () => { if (!hayPendientes()) reload(); }; window.addEventListener('mm-sync-ok', f); window.addEventListener('online', g); return () => { window.removeEventListener('mm-sync-ok', f); window.removeEventListener('online', g); }; }, [reload]);
 
   const fp = useCallback((code: string) => { const c = String(code || '').trim(); if (!c) return undefined; return ref.current.p.find((p) => p.codigo === c) || ref.current.p.find((p) => p.codigo_barras && p.codigo_barras === c); }, []);
+  const fpTodos = useCallback((code: string) => { const c = String(code || '').trim(); if (!c) return undefined; return ref.current.t.find((p) => p.codigo === c) || ref.current.t.find((p) => p.codigo_barras && p.codigo_barras === c); }, []);
   const cli = useCallback((code: string) => ref.current.c.find((c) => c.codigo === String(code || '').trim()), []);
   const ajusteLocal = useCallback((items: { id: string; q: number }[], cr: { id: string; monto: number } | null) => {
     const P = ref.current.p.map((p) => { const it = items.find((i) => i.id === p.id); return it ? { ...p, stock: p.stock - it.q } : p; });
     const C = ref.current.c.map((c) => (cr && c.id === cr.id ? { ...c, deuda: c.deuda + cr.monto, disponible: Math.max(0, c.disponible - cr.monto) } : c));
-    setP(P); setC(C); kvSetS('catalog_' + (trabajo.id || sid), { P, C });
+    setP(P); setC(C); kvSetS('catalog_' + (trabajo.id || sid), { P, C, T: ref.current.t });
   }, [sid]);
-  return <Cat.Provider value={{ productos, clientes, cargando, reload, fp, cli, ajusteLocal }}>{children}</Cat.Provider>;
+  return <Cat.Provider value={{ productos, todos, fpTodos, clientes, cargando, reload, fp, cli, ajusteLocal }}>{children}</Cat.Provider>;
 }
 
 /* ---------------- Ventanas de aviso y confirmación ---------------- */
-type DlgCtx = { alert: (t: string, msg: string, icon?: string) => Promise<void>; confirm: (t: string, msg: string, ok?: string) => Promise<boolean> };
+type DlgCtx = { alert: (t: string, msg: string, icon?: string) => Promise<void>; confirm: (t: string, msg: string, ok?: string, no?: string) => Promise<boolean> };
 const Dlg = createContext<DlgCtx>(null as any);
 export const useDlg = () => useContext(Dlg);
 export function DialogProvider({ children }: { children: ReactNode }) {
-  const [d, setD] = useState<{ t: string; msg: string; icon: string; confirm: boolean; ok: string; res: (v: boolean) => void } | null>(null);
+  const [d, setD] = useState<{ t: string; msg: string; icon: string; confirm: boolean; ok: string; no?: string; res: (v: boolean) => void } | null>(null);
   const api = useMemo<DlgCtx>(() => ({
     alert: (t, msg, icon = '⚠️') => new Promise((res) => setD({ t, msg, icon, confirm: false, ok: 'Entendido', res: () => res() })),
-    confirm: (t, msg, ok = 'Sí, continuar') => new Promise((res) => setD({ t, msg, icon: '❓', confirm: true, ok, res })),
+    // con «no» (acciones que borran) el botón elegido al abrir es el de No, para que Enter no borre por error
+    confirm: (t, msg, ok = 'Sí, continuar', no?: string) => new Promise((res) => setD({ t, msg, icon: no ? '🗑️' : '❓', confirm: true, ok, no, res })),
   }), []);
   const close = (v: boolean) => { d?.res(v); setD(null); };
   useEffect(() => { const f = (e: KeyboardEvent) => { if (e.key === 'Escape' && d) close(false); }; window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); });
@@ -198,8 +203,8 @@ export function DialogProvider({ children }: { children: ReactNode }) {
           <div className="dlg-box" role="alertdialog" aria-modal="true">
             <div className="dlg-ic">{d.icon}</div><h3>{d.t}</h3><p>{d.msg}</p>
             <div className="act" style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              <button className="btn" autoFocus onClick={() => close(true)}>{d.ok}</button>
-              {d.confirm && <button className="btn alt b3" onClick={() => close(false)}>Cancelar</button>}
+              <button className="btn" autoFocus={!d.no} onClick={() => close(true)}>{d.ok}</button>
+              {d.confirm && <button className="btn alt b3" autoFocus={!!d.no} onClick={() => close(false)}>{d.no || 'Cancelar'}</button>}
             </div>
           </div>
         </div>

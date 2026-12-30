@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CargaExcel } from '../components/CargaExcel';
 import { useAuth, useCatalog, useDlg, useOnline, gradient } from '../lib/store';
 import { fetchAll, rpc, subirImagen } from '../lib/api';
 import { supabase } from '../lib/supabase';
@@ -189,76 +190,14 @@ function Sucursales() {
 }
 
 /* ---------------------------- Exportación de Productos ---------------------------- */
-const norm = (t: any) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-function parseCSV(t: string): string[][] {
-  t = t.replace(/^\ufeff/, ''); const first = t.split(/\r?\n/)[0] || ''; const nc = first.split(';').length, nm = first.split(',').length; const del = nc > 1 && nc >= nm ? ';' : first.split('\t').length > 1 ? '\t' : ',';
-  const rows: string[][] = []; let row: string[] = [], cur = '', q = false;
-  for (let i = 0; i < t.length; i++) { const c = t[i]; if (q) { if (c === '"') { if (t[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; } else if (c === '"') q = true; else if (c === del) { row.push(cur); cur = ''; } else if (c === '\n') { row.push(cur.replace(/\r$/, '')); rows.push(row); row = []; cur = ''; } else cur += c; }
-  if (cur !== '' || row.length) { row.push(cur.replace(/\r$/, '')); rows.push(row); }
-  return rows;
-}
-function parseX(rows: any[][], existentes: Set<string>) {
-  const hd = (rows[0] || []).map(norm); const ix: any = { c: -1, n: -1, p: -1, k: -1, m: -1, s: -1, t: -1, cb: -1 };
-  hd.forEach((t, i) => { if (t === 'codigo') ix.c = i; else if (t === 'descripcion' || t === 'producto' || t === 'nombre') ix.n = i; else if (t === 'precio de venta' || t === 'precio') ix.p = i; else if (t === 'precio de compra' || t === 'precio compra' || t === 'costo' || t === 'costo unitario' || t === 'precio de costo') ix.k = i; else if (t === 'stock minimo' || t === 'minimo') ix.m = i; else if (t === 'stock inicial' || t === 'stock' || t === 'existencia') ix.s = i; else if (t === 'tamano') ix.t = i; else if (t === 'codigo de barras' || t === 'codigo paralelo') ix.cb = i; });
-  if (ix.c < 0 || ix.n < 0 || ix.p < 0) return { fatal: 'No se encontraron las columnas Código, Descripción y Precio de venta. Usa el formato descargado.' } as any;
-  const g = (w: any[], i: number) => (i < 0 || w[i] == null ? '' : String(w[i]).trim()); const seen: any = {}; const add: any[] = [], upd: any[] = [], err: any[] = [];
-  for (let r = 1; r < rows.length; r++) {
-    const w = rows[r]; const c = g(w, ix.c), n = g(w, ix.n), pv = g(w, ix.p); if (!c && !n && !pv) continue; const p = num(pv);
-    const kv = g(w, ix.k), k = kv === '' ? 0 : num(kv);
-    const er = !c ? 'Falta el código.' : !n ? 'Falta la descripción.' : !p ? 'Precio de venta inválido.' : kv !== '' && !(k >= 0 && k < 1e9) ? 'Precio de compra inválido.' : seen[c] ? 'Código repetido en el archivo.' : '';
-    if (er) { err.push({ f: r + 1, c, e: er }); continue; } seen[c] = 1;
-    (existentes.has(c) ? upd : add).push({ codigo: c, descripcion: n, precio: p, precio_compra: kv === '' ? '' : String(Math.round(k * 10000) / 10000), stock_minimo: g(w, ix.m) === '' ? '' : String(Math.round(num(g(w, ix.m)))), stock_inicial: g(w, ix.s) === '' ? '' : String(Math.round(num(g(w, ix.s)))), tamano: g(w, ix.t), codigo_barras: g(w, ix.cb) });
-  }
-  return { add, upd, err };
-}
-const CAB = ['Código', 'Descripción', 'Precio de venta', 'Precio de compra', 'Stock mínimo', 'Stock inicial', 'Tamaño', 'Código de barras'];
-
+// El lector de Excel es el mismo de Inventario → Existencias (carga productos y el stock de la sucursal elegida).
 function Exportacion() {
-  const { productos, reload } = useCatalog(); const dlg = useDlg(); const on = useOnline();
-  const [r, setR] = useState<any>(null); const [msg, setMsg] = useState(''); const [bad, setBad] = useState(false);
-  const bajar = async (datos: boolean) => {
-    const rows: any[][] = [CAB]; if (datos) productos.forEach((p) => rows.push([p.codigo, p.descripcion, p.precio_venta, (p.ultimo_costo && p.ultimo_costo > 0 ? p.ultimo_costo : p.costo_promedio) || '', p.stock_minimo, p.stock, p.tamano, p.codigo_barras || '']));
-    const base = datos ? 'productos_' + hoy() : 'formato_productos';
-    try {
-      const X = await import('xlsx'); const wb = X.utils.book_new(); const ws = X.utils.aoa_to_sheet(rows); (ws as any)['!cols'] = [{ wch: 14 }, { wch: 40 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 20 }]; X.utils.book_append_sheet(wb, ws, 'Productos');
-      if (!datos) X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['Instrucciones'], ['1. Llena una fila por producto en la hoja Productos.'], ['2. Código, Descripción y Precio de venta son obligatorios.'], ['3. Precio de compra = lo que te costó cada unidad (sirve para calcular la ganancia). Stock mínimo vacío = 5. Stock inicial vacío = 0.'], ['4. Si el código ya existe, se actualizan su descripción, precios, tamaño y stock mínimo. Su stock no cambia.'], ['5. No cambies los títulos de las columnas.']]), 'Instrucciones');
-      descargar(base + '.xlsx', X.write(wb, { bookType: 'xlsx', type: 'array' }), 'application/octet-stream'); setMsg('Archivo guardado: ' + base + '.xlsx'); setBad(false);
-    } catch { descargar(base + '.csv', '\ufeff' + rows.map((x) => x.map((v) => (/[;"\n\r]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v)).join(';')).join('\r\n'), 'text/csv;charset=utf-8'); setMsg('Archivo guardado: ' + base + '.csv (se guardó como CSV, que Excel abre normal)'); setBad(false); }
-  };
-  const subir = async (f?: File) => {
-    if (!f) return; if (!/\.(xlsx|csv)$/i.test(f.name)) { setBad(true); return setMsg('Usa un archivo .xlsx o .csv (el formato que descargaste aquí).'); } if (f.size > 5e6) { setBad(true); return setMsg('El archivo es muy grande (máximo 5 MB).'); }
-    try {
-      let rows: any[][];
-      if (/\.csv$/i.test(f.name)) rows = parseCSV(await f.text());
-      else { const X = await import('xlsx'); const wb = X.read(await f.arrayBuffer(), { type: 'array' }); const sn = wb.SheetNames.includes('Productos') ? 'Productos' : wb.SheetNames[0]; rows = X.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' }) as any[][]; }
-      if (rows.length > 5001) { setR(null); setBad(true); return setMsg('El archivo tiene demasiadas filas (máximo 5000 por carga).'); }
-      const p = parseX(rows, new Set(productos.map((x) => x.codigo)));
-      if (p.fatal) { setR(null); setBad(true); return setMsg(p.fatal); }
-      setR(p); setMsg(p.add.length + p.upd.length + p.err.length ? '' : 'El archivo no tiene filas con datos.'); setBad(!!(!p.add.length && !p.upd.length && !p.err.length));
-    } catch { setR(null); setBad(true); setMsg('No se pudo leer el archivo. Usa un .xlsx o .csv válido.'); }
-  };
-  const importar = async () => {
-    if (!r || !on) return; const filas = [...r.add, ...r.upd];
-    try { const res = await rpc('importar_productos', { p_filas: filas }); setMsg('Importados: ' + res.nuevos + ' nuevos y ' + res.actualizados + ' actualizados.'); setBad(false); setR(null); await reload(); }
-    catch (e: any) { setBad(true); setMsg(e.message); dlg.alert('No se pudo importar', e.message); }
-  };
-  const t = r ? r.add.length + r.upd.length : 0;
   return (
     <Pgrid>
-      <Card title="Exportación de Productos">
-        <p className="role" style={{ margin: '6px 0 10px' }}>Descarga el formato, llénalo y súbelo para cargar o actualizar productos. Se realiza una sola vez, al parametrizar el sistema.</p>
-        <div className="prow" style={{ marginBottom: 8 }}><button className="btn alt" onClick={() => bajar(false)}>Descargar formato</button><button className="btn alt" onClick={() => bajar(true)}>Exportar actuales</button></div>
-        <label style={{ fontSize: 13, color: 'var(--mut)' }}>Subir archivo Excel<input type="file" accept=".xlsx,.csv" onChange={(e) => { subir(e.target.files?.[0]); e.target.value = ''; }} /></label>
-        {r && <>
-          <div className="sum" style={{ fontSize: 14, fontWeight: 500 }}>{r.add.length} nuevos · {r.upd.length} por actualizar · {r.err.length} con errores</div>
-          {r.err.length > 0 && <div style={{ fontSize: 13, color: 'var(--bad)', maxHeight: 120, overflow: 'auto' }}>{r.err.slice(0, 30).map((e: any, i: number) => <div key={i}>Fila {e.f}{e.c ? ' (' + e.c + ')' : ''}: {e.e}</div>)}</div>}
-          <div className="prow" style={{ marginTop: 10 }}><button className="btn" disabled={!t || !on} onClick={importar}>Importar {t} productos</button><button className="btn alt" onClick={() => { setR(null); setMsg(''); }}>Descartar</button></div>
-          {!on && <div className="role">Necesitas internet para importar.</div>}</>}
-        <Msg text={msg} error={bad} />
-      </Card>
+      <CargaExcel />
       <Card title="¿Cuándo se usa?">
-        <p>La <b>Exportación de Productos</b> se realiza <b>una sola vez</b>, al parametrizar el sistema, para cargar tu base de productos desde Excel.</p>
-        <ol style={{ paddingLeft: 20 }}><li>Pulsa <b>Descargar formato</b>.</li><li>Llena una fila por producto: código, descripción, precio de venta, precio de compra, stock mínimo, stock inicial, tamaño y código de barras del envoltorio.</li><li>Pulsa <b>Subir archivo Excel</b> y revisa el resumen.</li><li>Pulsa <b>Importar</b>.</li></ol>
+        <p>Sirve para cargar tu lista de productos y su <b>stock</b> desde Excel, por ejemplo al empezar a usar el sistema o al abrir una sucursal nueva. También está en <b>Inventario → Existencias y mermas</b>.</p>
+        <ol style={{ paddingLeft: 20 }}><li>Elige arriba la sucursal donde vas a cargar.</li><li>Pulsa <b>Descargar formato</b> y llena una fila por producto (cada tamaño en su propia fila).</li><li>Pulsa <b>Subir archivo Excel</b> y revisa la vista previa.</li><li>Si hay productos que ya están en la sucursal, elige <b>Reemplazar</b> o <b>Sumar</b> el stock.</li><li>Pulsa <b>Cargar</b>.</li></ol>
         <p className="role">Después, los productos se crean y modifican desde el módulo Productos.</p>
       </Card>
     </Pgrid>

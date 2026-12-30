@@ -306,6 +306,21 @@ update public.stock_sucursal ss set ultimo_costo = coalesce(
   where ss.ultimo_costo = 0;
 
 create index if not exists ix_stock_suc on public.stock_sucursal (sucursal_id);
+-- Desde ahora cada sucursal ve solo los productos que tiene en stock_sucursal. Una sola vez: los productos
+-- que no estaban en ninguna sucursal (se veían en todas con stock 0) pasan a la sucursal principal.
+do $$
+declare b uuid;
+begin
+  if not exists (select 1 from public._instalacion where k = 'productos_por_sucursal') then
+    select id into b from public.sucursales order by creado_en, codigo limit 1;
+    if b is not null then
+      insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio)
+        select p.id, b, 0, 0 from public.productos p
+        where not exists (select 1 from public.stock_sucursal ss where ss.producto_id = p.id) on conflict do nothing;
+    end if;
+    insert into public._instalacion (k, v) values ('productos_por_sucursal', now()::text);
+  end if;
+end $$;
 
 -- Caja: gastos que NO son compra de productos (luz, agua, alquiler, sueldos, transporte…)
 create table if not exists public.gastos_caja (
@@ -566,6 +581,7 @@ revoke all on public._instalacion from authenticated;
 -- ---------------------------------------------------------------------
 -- (se borran las versiones de antes de las sucursales para que no queden dos)
 drop function if exists public.guardar_producto(uuid, text, text, text, text, numeric, int, text);
+drop function if exists public.guardar_producto(uuid, text, text, text, text, numeric, int, text, int);
 drop function if exists public.guardar_cliente(uuid, text, text, text, text, numeric, uuid);
 drop function if exists public.guardar_proveedor(uuid, text, text, text, text, text, text, text, boolean);
 drop function if exists public.registrar_venta(uuid, jsonb, numeric, numeric, numeric, uuid, timestamptz);
@@ -646,7 +662,7 @@ begin
     select * into v_prod from public.productos where id = (v_item->>'producto_id')::uuid;
     select * into v_ss from public.stock_sucursal where producto_id = v_prod.id and sucursal_id = v_suc;
     insert into public.recibo_items (recibo_id, producto_id, descripcion, cantidad, precio_unitario, costo_unitario)
-      values (v_rec.id, v_prod.id, v_prod.descripcion, (v_item->>'cantidad')::int, v_prod.precio_venta, v_ss.costo_promedio);
+      values (v_rec.id, v_prod.id, btrim(v_prod.descripcion || ' ' || coalesce(v_prod.tamano, '')), (v_item->>'cantidad')::int, v_prod.precio_venta, v_ss.costo_promedio);
   end loop;
   for v_agg in select (e->>'producto_id')::uuid as pid, sum((e->>'cantidad')::int) as q
                from jsonb_array_elements(p_items) e group by 1 order by 1 loop
@@ -885,9 +901,9 @@ end $$;
 
 create or replace function public.guardar_producto(
   p_id uuid, p_codigo text, p_codigo_barras text, p_descripcion text, p_tamano text, p_precio numeric,
-  p_stock_minimo int, p_imagen_url text, p_version int default null) returns uuid
+  p_stock_minimo int, p_imagen_url text, p_version int default null, p_sucursal_id uuid default null) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare v_id uuid := coalesce(p_id, gen_random_uuid());
+declare v_id uuid := coalesce(p_id, gen_random_uuid()); v_suc uuid; v_otro public.productos;
 begin
   if not public.tiene_acceso('Productos>Catálogo') then raise exception 'No tienes permiso para modificar productos.'; end if;
   if coalesce(btrim(p_codigo), '') = '' then raise exception 'Escribe el código.'; end if;
@@ -908,12 +924,158 @@ begin
       tamano = coalesce(btrim(p_tamano), ''), precio_venta = p_precio, stock_minimo = coalesce(p_stock_minimo, 5),
       imagen_url = coalesce(p_imagen_url, '') where id = v_id;
   else
-    if exists (select 1 from public.productos where codigo = btrim(p_codigo)) then raise exception 'Ese código ya existe.'; end if;
+    select * into v_otro from public.productos where codigo = btrim(p_codigo);
+    if found and not v_otro.activo then
+      update public.productos set activo = true, codigo_barras = nullif(btrim(coalesce(p_codigo_barras, '')), ''), descripcion = btrim(p_descripcion),
+        tamano = coalesce(btrim(p_tamano), ''), precio_venta = p_precio, stock_minimo = coalesce(p_stock_minimo, 5), imagen_url = coalesce(p_imagen_url, '')
+      where id = v_otro.id;
+      v_suc := public.sucursal_trabajo(p_sucursal_id);
+      insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio) values (v_otro.id, v_suc, 0, 0) on conflict do nothing;
+      return v_otro.id;
+    end if;
+    if found then raise exception 'Ese código ya es de «%» en la empresa. Para tenerlo en esta sucursal usa «Agregar a esta sucursal».', btrim(v_otro.descripcion || ' ' || v_otro.tamano); end if;
     insert into public.productos (id, codigo, codigo_barras, descripcion, tamano, precio_venta, stock_minimo, imagen_url)
     values (v_id, btrim(p_codigo), nullif(btrim(coalesce(p_codigo_barras, '')), ''), btrim(p_descripcion), coalesce(btrim(p_tamano), ''),
             p_precio, coalesce(p_stock_minimo, 5), coalesce(p_imagen_url, ''));
   end if;
+  -- el producto queda en la lista de la sucursal donde se trabaja (cada sucursal ve solo sus productos)
+  v_suc := public.sucursal_trabajo(p_sucursal_id);
+  insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio) values (v_id, v_suc, 0, 0) on conflict do nothing;
   return v_id;
+end $$;
+
+-- Agregar a la lista de una sucursal un producto que ya existe en la empresa (con stock 0)
+create or replace function public.agregar_producto_sucursal(p_producto_id uuid, p_sucursal_id uuid default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_suc uuid;
+begin
+  if not (public.tiene_acceso('Productos>Catálogo') or public.tiene_acceso('Inventario>Existencias y mermas')) then raise exception 'No tienes permiso para modificar productos.'; end if;
+  v_suc := public.sucursal_trabajo(p_sucursal_id);
+  if not exists (select 1 from public.productos where id = p_producto_id and activo) then raise exception 'Producto no encontrado.'; end if;
+  insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio) values (p_producto_id, v_suc, 0, 0) on conflict do nothing;
+end $$;
+
+-- Borrar un producto desde una sucursal.
+--  · Si otras sucursales también lo tienen: solo sale de la lista de ESTA sucursal (las demás no cambian).
+--  · Si solo estaba aquí: se borra de la empresa. Si nunca se usó (sin ventas, compras ni movimientos) se borra del
+--    todo; si tiene historial, se desactiva (deja de verse, pero los recibos y reportes viejos se conservan).
+--  Si tenía stock, queda anotado un ajuste con la cantidad que se quitó.
+create or replace function public.borrar_producto(p_producto_id uuid, p_sucursal_id uuid default null) returns text
+language plpgsql security definer set search_path = public as $$
+declare v_suc uuid; v_ss public.stock_sucursal; v_prod public.productos;
+begin
+  if not (public.tiene_acceso('Productos>Catálogo') or public.tiene_acceso('Inventario>Existencias y mermas')) then raise exception 'No tienes permiso para borrar productos.'; end if;
+  v_suc := public.sucursal_trabajo(p_sucursal_id);
+  select * into v_prod from public.productos where id = p_producto_id for update;
+  if not found then raise exception 'Producto no encontrado.'; end if;
+  select * into v_ss from public.stock_sucursal where producto_id = p_producto_id and sucursal_id = v_suc for update;
+  if found then
+    if v_ss.stock <> 0 then
+      insert into public.movimientos_inventario (producto_id, tipo, cantidad, stock_resultante, referencia, usuario_id, sucursal_id)
+      values (p_producto_id, 'ajuste', -v_ss.stock, 0, 'Producto borrado', auth.uid(), v_suc);
+    end if;
+    delete from public.stock_sucursal where producto_id = p_producto_id and sucursal_id = v_suc;
+  end if;
+  if exists (select 1 from public.stock_sucursal where producto_id = p_producto_id) then return 'sucursal'; end if;
+  begin
+    delete from public.productos where id = p_producto_id;
+    return 'borrado';
+  exception when foreign_key_violation then
+    update public.productos set activo = false where id = p_producto_id;
+    return 'desactivado';
+  end;
+end $$;
+
+-- Quitar un producto de la lista de una sucursal (solo si ahí tiene stock 0; su historial se conserva)
+create or replace function public.quitar_producto_sucursal(p_producto_id uuid, p_sucursal_id uuid default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_suc uuid; v_ss public.stock_sucursal;
+begin
+  if not public.tiene_acceso('Productos>Catálogo') then raise exception 'No tienes permiso para modificar productos.'; end if;
+  v_suc := public.sucursal_trabajo(p_sucursal_id);
+  select * into v_ss from public.stock_sucursal where producto_id = p_producto_id and sucursal_id = v_suc for update;
+  if not found then return; end if;
+  if v_ss.stock <> 0 then raise exception 'Solo se puede quitar un producto con stock 0 en esta sucursal (ahora tiene %).', v_ss.stock; end if;
+  delete from public.stock_sucursal where producto_id = p_producto_id and sucursal_id = v_suc;
+end $$;
+
+-- Cargar el inventario de una sucursal desde Excel. p_modo dice qué hacer con el stock de los productos
+-- que la sucursal ya tiene: 'reemplazar' (queda el número del Excel) o 'sumar' (se suma al que hay).
+create or replace function public.importar_inventario(p_filas jsonb, p_modo text default 'sumar', p_sucursal_id uuid default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare f jsonb; v_prod public.productos; v_ss public.stock_sucursal; v_suc uuid; v_cod text; v_q int; v_costo numeric(14,4); v_new int; v_dif int;
+  n_cat int := 0; n_suc int := 0; n_rep int := 0; n_sum int := 0; n_igual int := 0;
+begin
+  if not (public.tiene_acceso('Inventario>Existencias y mermas') or public.tiene_acceso('Configuración>Exportación de Productos')) then
+    raise exception 'No tienes permiso para cargar inventario.'; end if;
+  v_suc := public.sucursal_trabajo(p_sucursal_id);
+  if coalesce(p_modo, '') not in ('reemplazar', 'sumar') then raise exception 'Elige si quieres reemplazar o sumar el stock.'; end if;
+  if p_filas is null or jsonb_typeof(p_filas) <> 'array' or jsonb_array_length(p_filas) = 0 then raise exception 'El archivo no tiene filas para importar.'; end if;
+  if jsonb_array_length(p_filas) > 5000 then raise exception 'El archivo tiene demasiadas filas (máximo 5000 por carga).'; end if;
+  for f in select * from jsonb_array_elements(p_filas) loop
+    v_cod := btrim(f->>'codigo');
+    if coalesce(v_cod, '') = '' or length(v_cod) > 30 then raise exception 'Hay una fila sin código o con un código demasiado largo (máximo 30): «%».', left(coalesce(v_cod, ''), 40); end if;
+    if length(coalesce(f->>'descripcion', '')) > 200 then raise exception 'La descripción de «%» es demasiado larga (máximo 200).', v_cod; end if;
+    if length(coalesce(f->>'tamano', '')) > 40 then raise exception 'El tamaño de «%» es demasiado largo (máximo 40).', v_cod; end if;
+    if coalesce(f->>'precio', '') <> '' and ((f->>'precio') !~ '^[0-9]{1,9}(\.[0-9]{1,4})?$' or (f->>'precio')::numeric <= 0) then raise exception 'El precio de venta de «%» no es válido.', v_cod; end if;
+    if coalesce(f->>'precio_compra', '') <> '' and (f->>'precio_compra') !~ '^[0-9]{1,9}(\.[0-9]{1,4})?$' then raise exception 'El precio de compra de «%» no es válido.', v_cod; end if;
+    if coalesce(f->>'stock_minimo', '') <> '' and (f->>'stock_minimo') !~ '^[0-9]{1,6}$' then raise exception 'El stock mínimo de «%» no es válido.', v_cod; end if;
+    if coalesce(f->>'stock', '') <> '' and (f->>'stock') !~ '^[0-9]{1,6}$' then raise exception 'El stock de «%» no es válido (número entero, 0 o más).', v_cod; end if;
+    if nullif(btrim(coalesce(f->>'codigo_barras', '')), '') is not null and exists (select 1 from public.productos
+        where codigo <> v_cod and (codigo_barras = btrim(f->>'codigo_barras') or codigo = btrim(f->>'codigo_barras'))) then
+      raise exception 'El código de barras de «%» ya está asignado a otro producto.', v_cod; end if;
+    v_q := nullif(f->>'stock', '')::int; v_costo := coalesce(nullif(f->>'precio_compra', '')::numeric, 0);
+    select * into v_prod from public.productos where codigo = v_cod;
+    if not found then
+      if coalesce(btrim(f->>'descripcion'), '') = '' then raise exception 'El producto nuevo «%» no tiene descripción.', v_cod; end if;
+      if coalesce(f->>'precio', '') = '' then raise exception 'El producto nuevo «%» no tiene precio de venta.', v_cod; end if;
+      insert into public.productos (codigo, codigo_barras, descripcion, tamano, precio_venta, stock_minimo)
+      values (v_cod, nullif(btrim(coalesce(f->>'codigo_barras', '')), ''), btrim(f->>'descripcion'), coalesce(btrim(f->>'tamano'), ''),
+              (f->>'precio')::numeric, coalesce(nullif(f->>'stock_minimo', '')::int, 5))
+      returning * into v_prod;
+      n_cat := n_cat + 1;
+    else
+      -- datos comunes a toda la empresa: solo se cambian los que vienen llenos
+      update public.productos set descripcion = coalesce(nullif(btrim(f->>'descripcion'), ''), descripcion),
+        precio_venta = coalesce(nullif(f->>'precio', '')::numeric, precio_venta),
+        stock_minimo = coalesce(nullif(f->>'stock_minimo', '')::int, stock_minimo),
+        tamano = coalesce(nullif(btrim(f->>'tamano'), ''), tamano),
+        codigo_barras = coalesce(nullif(btrim(f->>'codigo_barras'), ''), codigo_barras), activo = true
+      where id = v_prod.id;
+    end if;
+    select * into v_ss from public.stock_sucursal where producto_id = v_prod.id and sucursal_id = v_suc for update;
+    if not found then
+      -- producto nuevo en esta sucursal: el stock del Excel es su stock inicial
+      insert into public.stock_sucursal (producto_id, sucursal_id, stock, costo_promedio, ultimo_costo)
+      values (v_prod.id, v_suc, coalesce(v_q, 0), v_costo, v_costo);
+      if coalesce(v_q, 0) > 0 then
+        insert into public.movimientos_inventario (producto_id, tipo, cantidad, stock_resultante, referencia, usuario_id, sucursal_id)
+        values (v_prod.id, 'inicial', v_q, v_q, 'Carga de Excel', auth.uid(), v_suc);
+      end if;
+      n_suc := n_suc + 1;
+    else
+      if v_q is null or (p_modo = 'sumar' and v_q = 0) or (p_modo = 'reemplazar' and v_q = v_ss.stock) then
+        v_new := v_ss.stock; n_igual := n_igual + 1;
+      elsif p_modo = 'reemplazar' then
+        v_new := v_q; n_rep := n_rep + 1;
+      else
+        v_new := v_ss.stock + v_q; n_sum := n_sum + 1;
+      end if;
+      v_dif := v_new - v_ss.stock;
+      update public.stock_sucursal set stock = v_new,
+        ultimo_costo = case when v_costo > 0 then v_costo else ultimo_costo end,
+        costo_promedio = case
+          when v_costo <= 0 then costo_promedio
+          when p_modo = 'reemplazar' or costo_promedio <= 0 or v_ss.stock <= 0 or v_new <= 0 then v_costo
+          else round((v_ss.stock * costo_promedio + v_dif * v_costo) / v_new, 4) end
+      where producto_id = v_prod.id and sucursal_id = v_suc;
+      if v_dif <> 0 then
+        insert into public.movimientos_inventario (producto_id, tipo, cantidad, stock_resultante, referencia, usuario_id, sucursal_id)
+        values (v_prod.id, 'ajuste', v_dif, v_new, case when p_modo = 'reemplazar' then 'Excel: reemplazar stock' else 'Excel: sumar stock' end, auth.uid(), v_suc);
+      end if;
+    end if;
+  end loop;
+  return jsonb_build_object('nuevos_empresa', n_cat, 'nuevos_sucursal', n_suc, 'reemplazados', n_rep, 'sumados', n_sum, 'sin_cambio', n_igual);
 end $$;
 
 create or replace function public.importar_productos(p_filas jsonb, p_sucursal_id uuid default null) returns jsonb
@@ -1311,7 +1473,7 @@ declare r record;
 begin
   for r in select p.oid::regprocedure as f from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname = any (array['proximo_recibo','registrar_venta','anular_recibo','modificar_anulacion',
-             'guardar_compra','guardar_proveedor','registrar_gasto','anular_gasto','registrar_merma','registrar_abono','guardar_control_fisico','guardar_producto','importar_productos',
+             'guardar_compra','guardar_proveedor','registrar_gasto','anular_gasto','registrar_merma','registrar_abono','guardar_control_fisico','guardar_producto','importar_productos','importar_inventario','agregar_producto_sucursal','quitar_producto_sucursal','borrar_producto',
              'guardar_cliente','guardar_garantia','guardar_empresa','admin_crear_usuario','admin_actualizar_usuario','usuario_activo','tiene_acceso',
              'mi_sucursal','ve_todas','sucursal_trabajo','guardar_sucursal','traspasar_mercaderia','restaurar_respaldo','registrar_sync'])
   loop

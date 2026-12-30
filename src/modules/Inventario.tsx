@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { useAuth, useCatalog, useDlg } from '../lib/store';
+import { useAuth, useCatalog, useDlg, Prod } from '../lib/store';
+import { borrarProducto } from '../lib/borrar';
 import { mutate, sc } from '../lib/api';
 import { Traspasos } from './Traspasos';
 import { supabase } from '../lib/supabase';
-import { fechaDe, fmtD, hoy, horaDe, m, num, uuid } from '../lib/format';
+import { fechaDe, fmtD, hoy, horaDe, m, num, uuid, nombreP } from '../lib/format';
 import { printHtml } from '../lib/print';
 import { bajoMinimo, controlBlanco, controlRep, inventarioExistente, mermas } from '../lib/reports';
 import { Card, Msg, Pgrid, Tabs, Tbl } from '../components/ui';
+import { CargaExcel } from '../components/CargaExcel';
 
 export function Inventario() {
   const { hasSub } = useAuth(); const a = hasSub('Inventario', 'Existencias y mermas'); const b = hasSub('Inventario', 'Control de inventario físico'); const c = hasSub('Inventario', 'Traspasos');
@@ -21,7 +23,7 @@ const compra = (p: { ultimo_costo?: number; costo_promedio: number }) => (p.ulti
 const costo = (p: { ultimo_costo?: number; costo_promedio: number }) => (p.costo_promedio > 0 ? p.costo_promedio : p.ultimo_costo || 0);
 const MOTIVOS = ['Merma', 'Pérdida', 'Producto vencido', 'Producto dañado'];
 function Existencias() {
-  const { productos, fp, reload } = useCatalog(); const dlg = useDlg();
+  const { productos, fp, reload } = useCatalog(); const dlg = useDlg(); const { sucursal } = useAuth();
   const [c, setC] = useState(''); const [q, setQ] = useState(''); const [mo, setMo] = useState('Merma'); const [ob, setOb] = useState(''); const [msg, setMsg] = useState(''); const [bad, setBad] = useState(false);
   const [L, setL] = useState<any[]>([]); const cref = useRef<HTMLInputElement>(null); const x = fp(c);
   const cargar = async () => { const d = new Date(); d.setHours(0, 0, 0, 0); const { data } = await sc(supabase.from('mermas').select('fecha_hora,cantidad,motivo,observacion,productos(codigo,descripcion)')).gte('fecha_hora', d.toISOString()).order('fecha_hora', { ascending: false }); setL(data || []); };
@@ -35,6 +37,7 @@ function Existencias() {
       setC(''); setQ(''); setOb(''); if (!r.queued) { await reload(); cargar(); } setTimeout(() => cref.current?.focus(), 30);
     } catch (e: any) { setMsg(e.message); dlg.alert('No se pudo registrar', e.message); }
   };
+  const borrar = async (p: Prod) => { try { const t = await borrarProducto(p, sucursal, dlg); if (t) { setMsg(t); setBad(false); await reload(); } } catch (e: any) { dlg.alert('No se pudo borrar', e.message); } };
   const imp = async (k: string) => { try { const h = k === 'e' ? inventarioExistente(productos) : k === 'b' ? bajoMinimo(productos) : await mermas(null); if (h) printHtml(h); } catch (e: any) { dlg.alert('No se pudo generar', e.message); } };
   return (
     <Pgrid>
@@ -43,7 +46,7 @@ function Existencias() {
           <div className="frm">
             <label>Código del producto<input ref={cref} list="dlm" autoComplete="off" inputMode="numeric" value={c} onChange={(e) => setC(e.target.value)} /></label>
             <datalist id="dlm">{productos.map((p) => <option key={p.id} value={p.codigo}>{p.descripcion}</option>)}</datalist>
-            <div className="sum" style={{ fontSize: 15, fontWeight: 500 }}>{!c.trim() ? 'Escribe el código del producto.' : x ? <><b>{x.descripcion}</b> · Stock {x.stock}</> : <span className="bad">No existe ese código.</span>}</div>
+            <div className="sum" style={{ fontSize: 15, fontWeight: 500 }}>{!c.trim() ? 'Escribe el código del producto.' : x ? <><b>{nombreP(x)}</b> · Stock {x.stock}</> : <span className="bad">No existe ese código.</span>}</div>
             <label>Cantidad perdida<input inputMode="numeric" value={q} onChange={(e) => setQ(e.target.value)} /></label>
             <label>Motivo<select value={mo} onChange={(e) => setMo(e.target.value)}>{MOTIVOS.map((o) => <option key={o}>{o}</option>)}</select></label>
             <label>Observación (opcional)<input value={ob} onChange={(e) => setOb(e.target.value)} /></label>
@@ -51,6 +54,7 @@ function Existencias() {
           <button className="btn" onClick={registrar}>Registrar merma</button><Msg text={msg} error={bad} />
         </Card>
         <div className="prow" style={{ marginTop: 14 }}><button className="btn alt" onClick={() => imp('e')}>🖨️ Inventario existente</button><button className="btn alt" onClick={() => imp('b')}>🖨️ Bajo stock mínimo</button><button className="btn alt" onClick={() => imp('m')}>🖨️ Mermas registradas</button></div>
+        <div style={{ marginTop: 14 }}><CargaExcel /></div>
       </div>
       <div>
         <Tbl list={productos} empty="Todavía no hay productos." cols={[
@@ -59,8 +63,9 @@ function Existencias() {
           { h: 'Precio de compra', r: (p) => (compra(p) > 0 ? m(compra(p)) : <span className="low">Falta</span>), n: true },
           { h: 'Precio de venta', r: (p) => m(p.precio_venta), n: true },
           { h: 'Ganancia por unidad', r: (p) => (compra(p) > 0 ? <span className={p.precio_venta < compra(p) ? 'low' : ''}>{m(p.precio_venta - compra(p))} ({Math.round((p.precio_venta - compra(p)) / p.precio_venta * 100)}%)</span> : ''), n: true },
-          { h: 'Valor (al costo)', r: (p) => m(costo(p) * Math.max(0, p.stock)), n: true }]} />
-        <p className="role" style={{ margin: '6px 0 0' }}>Precio de compra = lo que te costó la última vez (compra, carga de Excel o traspaso). «Falta» = todavía no tiene: regístralo en Compras o súbelo en el Excel de Configuración → Exportación de Productos, si no la ganancia sale mal.</p>
+          { h: 'Valor (al costo)', r: (p) => m(costo(p) * Math.max(0, p.stock)), n: true },
+          { h: '', r: (p) => <button className="btn alt" title="Borrar producto" aria-label={'Borrar ' + p.codigo} style={{ padding: '4px 10px' }} onClick={() => borrar(p)}>🗑️ Borrar</button> }]} />
+        <p className="role" style={{ margin: '6px 0 0' }}>Precio de compra = lo que te costó la última vez (compra, carga de Excel o traspaso). «Falta» = todavía no tiene: regístralo en Compras o súbelo con «Cargar inventario desde Excel» (aquí a la izquierda), si no la ganancia sale mal.</p>
         {L.length > 0 && <><p style={{ margin: '16px 0 6px' }}><b>Ajustes registrados hoy</b></p><Tbl list={L} cols={[
           { h: 'Hora', r: (o) => horaDe(o.fecha_hora) }, { h: 'Código', r: (o) => o.productos?.codigo }, { h: 'Producto', r: (o) => o.productos?.descripcion }, { h: 'Cant.', r: (o) => o.cantidad, n: true }, { h: 'Motivo', r: (o) => o.motivo }, { h: 'Observación', r: (o) => o.observacion }]} /></>}
       </div>

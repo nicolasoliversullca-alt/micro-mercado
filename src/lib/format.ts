@@ -19,3 +19,6 @@ export function rows<T>(list: T[], cols: Col<T>[]): string {
 }
 export const sumBy = <T,>(l: T[], f: (x: T) => number) => l.reduce((a, x) => a + f(x), 0);
 export const isNetErr = (e: any) => !navigator.onLine || /failed to fetch|networkerror|network request failed|load failed|fetch/i.test(String(e?.message || e));
+
+/** Nombre del producto con su tamaño: «Oreo 250 g». Cada tamaño es un producto aparte (su código, precio y stock). */
+export const nombreP = (p: { descripcion: string; tamano?: string | null }) => (p.descripcion + (p.tamano ? ' ' + p.tamano : '')).trim();

@@ -237,7 +237,7 @@ export async function productosAmbito(): Promise<Prod[]> {
   const stk = await fetchAll<any>((a, b) => sc(supabase.from('stock_sucursal').select('producto_id,stock,costo_promedio')).range(a, b));
   const A = new Map<string, { s: number; v: number }>();
   stk.forEach((x: any) => { const a = A.get(x.producto_id) || { s: 0, v: 0 }; a.s += +x.stock; a.v += +x.stock * +x.costo_promedio; A.set(x.producto_id, a); });
-  return prods.map((p: any) => { const a = A.get(p.id); return { ...p, precio_venta: +p.precio_venta, stock: a ? a.s : 0, costo_promedio: a && a.s > 0 ? a.v / a.s : 0 }; }) as Prod[];
+  return prods.filter((p: any) => A.has(p.id)).map((p: any) => { const a = A.get(p.id); return { ...p, precio_venta: +p.precio_venta, stock: a ? a.s : 0, costo_promedio: a && a.s > 0 ? a.v / a.s : 0 }; }) as Prod[];
 }
 async function sucursalesLista(): Promise<{ id: string; codigo: string; nombre: string }[]> {
   const { data } = await supabase.from('sucursales').select('id,codigo,nombre').eq('activa', true).order('codigo'); return data || [];

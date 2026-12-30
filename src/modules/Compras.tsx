@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth, useCatalog, useDlg } from '../lib/store';
 import { mutate } from '../lib/api';
-import { esc, fechaDe, fmtD, hoy, m, nowTime, num, sumBy, uuid } from '../lib/format';
+import { esc, fechaDe, fmtD, hoy, m, nowTime, num, sumBy, uuid, nombreP } from '../lib/format';
 import { printHtml, stamp, titulo } from '../lib/print';
 import { masComprados, proveedoresUsados, ultimaCompra, type UltCompra } from '../lib/reports';
 import { Card, Html, Msg, Pgrid } from '../components/ui';
@@ -16,7 +16,7 @@ function comparar(i: It, p: Prev | undefined) {
   return { k: a > b ? ('sube' as const) : a < b ? ('baja' as const) : ('igual' as const), d, pct: b ? ((a - b) / b) * 100 : 0 };
 }
 export function Compras() {
-  const { fp, reload } = useCatalog(); const { me, sucursal } = useAuth(); const dlg = useDlg();
+  const { fpTodos: fp, reload } = useCatalog(); const { me, sucursal } = useAuth(); const dlg = useDlg();
   const key = 'compra_borrador_' + me?.id + '_' + sucursal?.id;
   const [L, setL] = useState<It[]>(() => { try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; } });
   useEffect(() => { localStorage.setItem(key, JSON.stringify(L)); }, [L, key]);
@@ -31,7 +31,7 @@ export function Compras() {
   useEffect(() => { L.forEach((i) => { if (prev[i.id] === undefined) { setPrev((p) => (p[i.id] === undefined ? { ...p, [i.id]: 'err' } : p)); ultimaCompra(i.id).then((r) => setPrev((p) => ({ ...p, [i.id]: r })), () => {}); } }); }, [L, prev, sucursal?.id, recarga]); // eslint-disable-line react-hooks/exhaustive-deps
   const aviso = (s: string, e = true) => { setMsg(s); setBad(e); };
   const reset = (s: string) => { setC(''); setQ(''); setT(''); setPv(''); setEd(-1); aviso(s, false); setTimeout(() => cref.current?.focus(), 30); };
-  const valida = (): It | null => { if (!x) { aviso('Escribe un código de producto válido.'); return null; } if (cant < 1) { aviso('Escribe la cantidad en unidades.'); return null; } if (!monto) { aviso('Escribe el monto de compra.'); return null; } return { id: x.id, codigo: x.codigo, nombre: x.descripcion, q: cant, t: monto, pv: pv.trim() }; };
+  const valida = (): It | null => { if (!x) { aviso('Escribe un código de producto válido.'); return null; } if (cant < 1) { aviso('Escribe la cantidad en unidades.'); return null; } if (!monto) { aviso('Escribe el monto de compra.'); return null; } return { id: x.id, codigo: x.codigo, nombre: nombreP(x), q: cant, t: monto, pv: pv.trim() }; };
   const agregar = () => { if (ed >= 0) return modificar(); const o = valida(); if (!o) return; const ex = L.find((i) => i.id === o.id); setL(ex ? L.map((i) => (i.id === o.id ? { ...i, q: i.q + o.q, t: i.t + o.t, pv: o.pv || i.pv } : i)) : [...L, o]); reset('Agregado a la lista: ' + o.nombre); };
   const modificar = () => { if (ed < 0) return; const o = valida(); if (!o) return; if (L.some((i, k) => k !== ed && i.id === o.id)) return aviso('Ese producto ya está en la lista.'); setL(L.map((i, k) => (k === ed ? o : i))); reset('Ítem modificado: ' + o.nombre); };
   const eliminar = () => { if (ed < 0) return; const n = L[ed].nombre; setL(L.filter((_, k) => k !== ed)); reset('Eliminado de la lista: ' + n); };
@@ -60,7 +60,7 @@ export function Compras() {
           <div className="frm"><label>Código del producto<input ref={cref} autoComplete="off" value={c} readOnly={ed >= 0} className={ed >= 0 ? 'ro' : ''} onChange={(e) => setC(e.target.value)} /></label></div>
           <div className="photo" style={{ height: 160, background: x?.imagen_url ? 'var(--bg)' : '#e8e8e8', color: '#1f2a24' }}>
             {!c.trim() ? <><i>📷</i><span>Escribe el código del producto</span></> : !x ? <><i>❓</i><span style={{ color: 'var(--bad)' }}>No existe ese código</span></> :
-              <>{x.imagen_url ? <img src={x.imagen_url} alt="" style={{ height: 80, maxWidth: '100%', objectFit: 'contain', borderRadius: 8 }} /> : <i>📦</i>}<span>{x.descripcion}</span><small>Stock {x.stock} · Costo prom. {m(x.costo_promedio)} · Precio {m(x.precio_venta)}</small>
+              <>{x.imagen_url ? <img src={x.imagen_url} alt="" style={{ height: 80, maxWidth: '100%', objectFit: 'contain', borderRadius: 8 }} /> : <i>📦</i>}<span>{nombreP(x)}</span><small>Stock {x.stock} · Costo prom. {m(x.costo_promedio)} · Precio {m(x.precio_venta)}</small>
                 <small id="ultcompra" style={{ fontWeight: 700 }}>{ult === 'cargando' ? 'Últ. compra: buscando…' : ult === 'err' ? 'Últ. compra: sin conexión' : ult ? 'Últ. compra: ' + fmtD(fechaDe(ult.fecha)) + ' · ' + m(ult.unitario) + ' c/u (' + ult.cantidad + ' u.)' : 'Últ. compra: sin compras aquí'}</small></>}
           </div>
           <div className="frm"><label>Proveedor<input list="provs" autoComplete="off" maxLength={80} value={pv} onChange={(e) => setPv(e.target.value)} placeholder="Nombre del proveedor" /></label><datalist id="provs">{provs.map((p) => <option key={p} value={p} />)}</datalist></div>
